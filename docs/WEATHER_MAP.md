@@ -2,7 +2,11 @@
 
 "Show me the world's weather", "weather map of Asia", "weather map of India",
 "show the wind", "show the clouds", "show the satellite". Sri Lanka (the
-default) still opens the towns map, with rain day by day for 16 towns.
+default) opens with clickable temperature, clouds, rain, wind, humidity and
+pressure buttons. These are forecast layers, with satellite and radar overlays.
+Ask for the "daily rainfall map of Sri Lanka" for rain day by day for 16 towns
+(`show_weather_map` with `view="daily"`). Towns default to the daily view;
+request layer controls (`view="layers"`) or a particular layer for the layered map.
 
 ## What it shows
 

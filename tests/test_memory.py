@@ -7,7 +7,7 @@ import pytest
 from conftest import FakeClient
 from jarvis.agent.llm import FallbackLLM, Provider
 from jarvis.app import App
-from jarvis.memory import Memory, detect_fact, detect_name
+from jarvis.memory import Memory, detect_fact, detect_name, detect_preference
 from jarvis.telemetry import Telemetry
 
 
@@ -114,6 +114,107 @@ async def test_memory_can_be_switched_off(settings):
     app2, client2, _ = _app(settings, ["Hello."])
     await app2.handle_text("hi")
     assert "Adhi" not in client2.last_messages[0]["content"]
+    assert app.archive is None and app2.archive is None
+
+
+async def test_a_project_is_recalled_after_the_recent_window_expires(settings):
+    app, _, _ = _app(settings, ["We can use a solar-powered gateway."])
+    await app.handle_text("My capstone uses LoRa soil moisture sensors")
+    app.memory.last = datetime.now() - timedelta(days=3)
+    app.memory.save()
+    back, client, _ = _app(settings, ["Your capstone uses LoRa soil moisture sensors."])
+    assert back.history == []
+    await back.handle_text("Which sensors did we choose for my capstone?")
+    prompt = client.last_messages[0]["content"]
+    assert "LoRa soil moisture sensors" in prompt and "solar-powered gateway" in prompt
+    assert "Local conversation archive:" in prompt and "nothing else from earlier sessions" not in prompt
+
+
+async def test_forget_clears_archive_and_preserves_import_receipts(settings):
+    import json
+    from pathlib import Path
+
+    pairs = Path(settings.get("standin.data_dir")) / "pairs.jsonl"
+    pairs.parent.mkdir(parents=True)
+    pairs.write_text(json.dumps({"time": "2026-10-21T08:00:00", "question": "My hidden project is named Aurora",
+                                 "reply": "We will use Python."}) + "\n", encoding="utf-8")
+    app, _, _ = _app(settings)
+    assert app.archive.stats()["count"] == 1
+    await app._command("/forget")
+    back, client, _ = _app(settings)
+    assert back.archive.stats()["count"] == 0
+    await back.handle_text("What is my project name?")
+    assert "Aurora" not in client.last_messages[0]["content"]
+
+
+async def test_completed_exchanges_are_archived_but_cancelled_replies_are_not(settings):
+    app, _, _ = _app(settings, ["A clear answer."])
+    await app.handle_text("Explain a torque vector")
+    assert app.archive.stats()["count"] == 1
+    token = app.state.token()
+    app.state.cancel_all()
+    await app.handle_text("An interrupted question", token=token)
+    assert app.archive.stats()["count"] == 1
+
+
+async def test_conversation_archive_can_be_disabled_independently(settings):
+    settings.raw["memory"]["archive"] = False
+    app, _, _ = _app(settings)
+    await app.handle_text("My project uses LoRa sensors")
+    assert app.archive is None
+
+
+async def test_personal_recall_works_from_dated_records_when_models_are_offline(settings):
+    app, _, _ = _app(settings)
+    app.archive.add("My capstone project uses LoRa sensors", "We selected a solar gateway.",
+                    when=datetime(2026, 10, 21))
+    client = FakeClient(error=ConnectionError("offline"))
+    app.llm = FallbackLLM([Provider("f", "m", client)])
+    reply = await app.handle_text("What did we choose for my capstone?")
+    assert "Saved conversation records:" in reply and "2026-10-21" in reply and "LoRa sensors" in reply
+    assert "only this session" not in reply
+
+
+async def test_memory_command_can_retrieve_a_month_without_a_model(settings):
+    app, client, out = _app(settings)
+    app.archive.add("Our October capstone discussion", "We chose LoRa sensors.", when=datetime(2026, 10, 21))
+    await app._command("/memory October 2026")
+    assert any("2026-10-21" in s and "LoRa sensors" in s for s in out)
+    assert client.calls == 0
+
+
+@pytest.mark.parametrize("statement", ["I prefer short answers", "Always give detailed answers",
+                                       "මම කෙටි උත්තර වලට කැමති", "mata keti uththara denna kamathi"])
+def test_explicit_durable_preferences_are_detected(statement):
+    assert detect_preference(statement)[0] == "answer_style"
+
+
+@pytest.mark.parametrize("statement", ["Do I prefer short answers?", "I prefer short answers for this reply",
+                                       "She said I prefer short answers", "My question is about human preferences",
+                                       "I prefer short answers?", "ඇය කිව්වා මම කෙටි උත්තර වලට කැමති කියලා"])
+def test_questions_quotes_and_temporary_choices_are_not_learned_as_preferences(statement):
+    assert detect_preference(statement) is None
+
+
+async def test_stated_preference_survives_restart_and_a_correction_replaces_it(settings):
+    app, _, _ = _app(settings, ["Understood."])
+    await app.handle_text("I prefer short answers")
+    back, client, _ = _app(settings, ["A short explanation."])
+    await back.handle_text("Explain inertia")
+    assert '- "I prefer short answers"' in client.last_messages[0]["content"]
+    await back.handle_text("I prefer detailed answers")
+    latest, next_client, _ = _app(settings)
+    await latest.handle_text("Explain friction")
+    block = latest.memory.prompt_block()
+    assert "I prefer detailed answers" in block and "I prefer short answers" not in block
+    assert len([f for f in latest.memory.facts if f.get("kind") == "preference"]) == 1
+
+
+def test_a_new_preference_corrects_an_older_explicit_remember_fact(tmp_path):
+    memory = Memory(tmp_path / "memory.json")
+    memory.remember("I prefer short answers")
+    assert memory.remember_preference("answer_style", "I prefer detailed answers")
+    assert len(memory.facts) == 1 and memory.facts[0]["text"] == "I prefer detailed answers"
 
 
 def test_misheard_sinhala_still_switches(settings):

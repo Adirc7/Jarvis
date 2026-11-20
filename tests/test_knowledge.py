@@ -319,7 +319,7 @@ async def test_fetched_news_in_the_prompt_doesnt_make_a_short_question_long(sett
     app = App(settings, tel, llm=FallbackLLM([Provider("groq", "m", FakeClient(["Fine, sir."]))]),
               out=lambda *a, **k: None)
     app.recent_info = (time.monotonic(), "headline " * 2000)
-    app.system_prompt = lambda: "instructions " * 1500                     # about 20,000 characters
+    app.system_prompt = lambda question="": "instructions " * 1500        # about 20,000 characters
     await app.handle_text("and what about the US")
     route = next(e for e in tel.events if e["event"] == "route")
     assert route["route"] != "long"

@@ -20,6 +20,7 @@ overloaded rests two minutes. Resting models are skipped straight away.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import re
 import time
@@ -65,6 +66,10 @@ class Provider:
     base_url: str = ""
 
     @property
+    def is_local(self) -> bool:
+        return _local_url(self.base_url)
+
+    @property
     def quota_key(self) -> str:
         """Free limits belong to the model at a provider: two entries with the
         same model (gpt-oss-120b with low and medium thinking) share them.
@@ -82,15 +87,19 @@ class Provider:
 
     @classmethod
     def from_config(cls, cfg: ProviderConfig, timeout_s: float = 20, keepalive_s: float = 120,
-                    client: Any = None) -> Provider:
-        client = client or make_client(cfg, timeout_s, keepalive_s)
+                    client: Any = None, local_timeout_s: float = 120) -> Provider:
+        client = client or make_client(cfg, timeout_s, keepalive_s, local_timeout_s)
         return cls(cfg.name, cfg.model, client, dict(cfg.options), cfg.base_url)
+
+
+def _local_url(base_url: str) -> bool:
+    return (urlparse(base_url).hostname or "").lower() in ("localhost", "127.0.0.1", "::1")
 
 
 def service_of(p: Provider) -> str:
     """Where a model runs, in words: 'Groq', 'Ollama, on this computer'..."""
     host = (urlparse(p.base_url).hostname or "").lower()
-    if host in ("localhost", "127.0.0.1", "::1"):
+    if p.is_local:
         return "Ollama, on this computer"
     names = (("groq", "Groq"), ("googleapis", "Google's Gemini API"), ("openrouter", "OpenRouter"),
              ("cerebras", "Cerebras"), ("github", "GitHub Models"), ("mistral", "Mistral"))
@@ -109,7 +118,8 @@ def with_identity(messages: list[dict[str, Any]], p: Provider) -> list[dict[str,
     return [{**messages[0], "content": str(messages[0].get("content") or "") + note}, *messages[1:]]
 
 
-def make_client(cfg: ProviderConfig, timeout_s: float = 20, keepalive_s: float = 120) -> Any:
+def make_client(cfg: ProviderConfig, timeout_s: float = 20, keepalive_s: float = 120,
+                local_timeout_s: float = 120) -> Any:
     from openai import (  # lazy: tests don't need the package
         AsyncOpenAI,
         DefaultAsyncHttpxClient,
@@ -127,14 +137,15 @@ def make_client(cfg: ProviderConfig, timeout_s: float = 20, keepalive_s: float =
     return AsyncOpenAI(
         base_url=cfg.base_url,
         api_key=cfg.api_key or "missing",
-        timeout=timeout_s,
+        # A cold local model must load its weights before it can send a chunk.
+        timeout=max(timeout_s, local_timeout_s) if _local_url(cfg.base_url) else timeout_s,
         max_retries=0,          # we do our own fallback; don't wait on retries
         http_client=http_client,
     )
 
 
 def configured_providers(configs: list[ProviderConfig], timeout_s: float = 20,
-                         keepalive_s: float = 120) -> list[Provider]:
+                         keepalive_s: float = 120, local_timeout_s: float = 120) -> list[Provider]:
     """One provider per entry with a key; entries at the same address with
     the same key share one client, so one open connection serves all the
     Groq models (and warming it up warms them all)."""
@@ -145,7 +156,7 @@ def configured_providers(configs: list[ProviderConfig], timeout_s: float = 20,
             continue
         key = (c.base_url, c.api_key)
         if key not in clients:
-            clients[key] = make_client(c, timeout_s, keepalive_s)
+            clients[key] = make_client(c, timeout_s, keepalive_s, local_timeout_s)
         out.append(Provider.from_config(c, timeout_s, keepalive_s, client=clients[key]))
     return out
 
@@ -448,7 +459,9 @@ class FallbackLLM:
             think = ThinkFilter()
             leak = LeakFilter()
             calls: dict[int, list[str]] = {}     # tool calls arrive in pieces: index -> [name, arguments]
-            deadline = None if last_try else self._deadline(route, queue[i:])
+            # Route fallbacks and avoid= can put cloud providers after Ollama.
+            # Their short first-chunk deadline would repeatedly abort a cold local load.
+            deadline = None if last_try or p.is_local else self._deadline(route, queue[i:])
             try:
                 async def opened(p=p):
                     stream = await p.client.chat.completions.create(
@@ -459,16 +472,41 @@ class FallbackLLM:
                         return stream, it, await it.__anext__()
                     except StopAsyncIteration:
                         return stream, it, None
+                    except BaseException:
+                        close = getattr(stream, "close", None)
+                        if close is not None:
+                            with contextlib.suppress(Exception):
+                                await close()
+                        raise
 
-                if deadline:
-                    try:
-                        stream, it, first = await asyncio.wait_for(opened(), deadline)
-                    except TimeoutError:
+                pending = asyncio.create_task(asyncio.wait_for(opened(), deadline or None))
+                adopted = False
+                try:
+                    # A long cold start must still stop promptly on /stop or a new question.
+                    while not pending.done():
+                        if token is not None and token.cancelled:
+                            self.telemetry.log("llm_cancelled", provider=p.name)
+                            return
+                        await asyncio.wait({pending}, timeout=0.05)
+                    stream, it, first = await pending
+                    adopted = True
+                except TimeoutError:
+                    if deadline:
                         self.telemetry.log("llm_slow_first_chunk", provider=p.name, model=p.model,
                                            deadline_s=deadline)
                         raise SlowFirstChunk(f"nothing back within {deadline:g} s") from None
-                else:
-                    stream, it, first = await opened()
+                    raise
+                finally:
+                    if not pending.done():
+                        pending.cancel()
+                    if not adopted:
+                        # The request may finish just as the caller is cancelled.
+                        # Retrieve its result/exception and close any stream we didn't take over.
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            abandoned, _, _ = await pending
+                            close = getattr(abandoned, "close", None)
+                            if close is not None:
+                                await close()
 
                 async def chunks(first=first, it=it):
                     if first is None:

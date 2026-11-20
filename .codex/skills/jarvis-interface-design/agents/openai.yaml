@@ -1,0 +1,5 @@
+interface:
+  display_name: "Jarvis Interface Design"
+  short_description: "Build a clear cinematic Jarvis desktop UI"
+  brand_color: "#FFAD36"
+  default_prompt: "Use $jarvis-interface-design to refine the Jarvis desktop assistant UI and verify its responsive behavior."

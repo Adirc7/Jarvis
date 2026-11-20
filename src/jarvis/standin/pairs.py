@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from ..memory.archive import personal_recall
+
 # Replayed tomorrow, these answers would be wrong
 TIME_BOUND = re.compile(
     r"\b(what time|the time|time is it|date|today|tonight|tomorrow|yesterday|right now|latest|recent|news|"
@@ -49,7 +51,7 @@ def keepable(question: str, reply: str, route: str = "") -> bool:
     """Would this answer still be right if Jarvis said it again next week?"""
     q = question.strip()
     return (len(q) >= MIN_QUESTION and bool(reply.strip()) and route not in SKIP_ROUTES
-            and not TIME_BOUND.search(q) and not q.startswith("/"))
+            and not TIME_BOUND.search(q) and not personal_recall(q) and not q.startswith("/"))
 
 
 class PairLog:

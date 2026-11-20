@@ -55,7 +55,8 @@ COUNTRY_WORDS = {"usa": "united states", "us": "united states", "america": "unit
                  "korea": "south korea", "holland": "netherlands", "czech republic": "czechia", "burma": "myanmar",
                  "turkiye": "turkey", "türkiye": "turkey", "drc": "democratic republic of the congo",
                  "dr congo": "democratic republic of the congo", "cote d'ivoire": "ivory coast",
-                 "swaziland": "eswatini", "cape verde": "cabo verde", "east timor": "timor leste"}
+                 "swaziland": "eswatini", "cape verde": "cabo verde", "east timor": "timor leste",
+                 "lanka": "sri lanka", "srilanka": "sri lanka"}
 
 BIG_COUNTRIES = {"Russia": 3, "Canada": 3, "United States": 4, "China": 4, "Brazil": 4, "Australia": 4, "India": 4,
                  "Argentina": 4, "Kazakhstan": 4, "Algeria": 4, "Democratic Republic of the Congo": 4,
@@ -64,19 +65,18 @@ BIG_COUNTRIES = {"Russia": 3, "Canada": 3, "United States": 4, "China": 4, "Braz
 
 
 def _world_view(area: str) -> tuple[tuple[float, float], int, str] | None:
-    """(centre, zoom, country) for the world map, or None for Sri Lanka's towns map or one town."""
+    """(centre, zoom, country) for the layered map, or None for one town."""
     key = " ".join(area.lower().replace("the ", " ").split()) if area.lower() not in WORLD_WORDS else "world"
     if key in ("world", *WORLD_WORDS):
         return (20.0, 20.0), 2, ""
     if key in REGIONS:
         return REGIONS[key][0], REGIONS[key][1], ""
-    if key in ("sri lanka", "lanka", "srilanka"):
-        return None
     key = COUNTRY_WORDS.get(key, key)
     for c in countries():
-        if key in (c.country.lower(), c.iso.lower()) and c.country != "Sri Lanka":
+        if key in (c.country.lower(), c.iso.lower()):
             centre = where(c.country) or (c.lat, c.lon)            # the middle of the country, if known
-            return centre, BIG_COUNTRIES.get(c.country, 5), c.country
+            zoom = 7 if c.country == "Sri Lanka" else BIG_COUNTRIES.get(c.country, 5)
+            return centre, zoom, c.country
     return None                                          # a town: its own map
 
 
@@ -196,14 +196,15 @@ class InfoTools:
     def _show_weather_map(self, args: Args) -> Result:
         area = (args.get("area") or "Sri Lanka").strip()
         world_view = _world_view(area)
-        if world_view is not None:
+        if world_view is not None and args.get("view") != "daily":
             return self._show_world_map(area, *world_view, str(args.get("layer") or "temperature"))
+        if args.get("view") == "daily" and world_view is not None and not world_view[2]:
+            return Result(False, "For the daily rainfall map, choose a country or town.",
+                          data={"kind": "weather"})
         try:
-            if area.lower() in ("sri lanka", "lanka", "srilanka"):
+            if world_view is not None and world_view[2] == "Sri Lanka":
                 places = [Place(n, lat, lon, "Sri Lanka", kind="PPL") for n, (lat, lon) in SRI_LANKA_TOWNS.items()]
                 centre, zoom, alerts = (7.8, 80.7), 7, self.weather.alerts(near=places[0], radius_km=1500)
-            elif area.lower() in ("world", "the world", "everywhere"):
-                places, centre, zoom, alerts = [], (15.0, 30.0), 2, self.weather.alerts()
             else:
                 place = self.weather.find(area)            # WeatherError (service down) is said as such below
                 if place is None:
@@ -211,6 +212,8 @@ class InfoTools:
                         f"No place found called {area}. Say so and ask which place they mean.")})
                 places = [place]
                 centre, zoom = (place.lat, place.lon), 5 if place.kind.startswith("PCL") else 9
+                if args.get("view") == "layers" or (args.get("layer") and args.get("view") != "daily"):
+                    return self._show_world_map(area, centre, zoom, "", str(args.get("layer") or "temperature"))
                 alerts = self.weather.alerts(near=place, radius_km=1500)
             forecasts = self.weather.forecasts(places, 7)
         except WeatherError as exc:
@@ -223,7 +226,10 @@ class InfoTools:
         summary = "; ".join(f"{name} {mm:.1f} mm today" for mm, name in wettest)
         return Result(True, f"Opened the weather map: {len(forecasts)} places, {len(alerts)} alerts.",
                       data={"path": str(path), "kind": "weather", "say": ("weather_map", {"n": len(forecasts)}),
-                            "for_model": (f"{MAP_OPEN} ({title}). Wettest today: {summary or 'n/a'}.\n"
+                            "for_model": (f"{MAP_OPEN} ({title}). This is the daily rainfall map, with a day "
+                                          "slider and rain radar, but no temperature/cloud/wind layer controls. "
+                                          "To show those controls, reopen show_weather_map with view='layers'. "
+                                          f"Wettest today: {summary or 'n/a'}.\n"
                                           + "\n".join(alerts_for_the_model(alerts, "on the map")))})
 
     def _show_world_map(self, area: str, centre: tuple[float, float], zoom: int, country: str,
@@ -373,6 +379,9 @@ class InfoTools:
                 data.update(lat=found.lat, lon=found.lon, zoom=5 if found.kind.startswith("PCL") else 11,
                             label=found.label())
         if not self.screen("map_cmd", data):
+            if action == "layer":
+                return Result(False, "I couldn't change the weather layer on this map. Ask me to open the "
+                              "weather map with layer controls first.", data={"say": ("map_layer_unavailable", {})})
             return Result(False, "The map isn't open in my window; ask me for the news map or the weather map first.",
                           data={"say": ("map_not_open", {})})
         said = {"focus": f"Showing {data.get('label', place_name)}.", "zoom_in": "Zooming in.",
@@ -412,11 +421,14 @@ class InfoTools:
                  "Not tornadoes.", _obj({"country": {**text, "maxLength": 40}, "place": {**text, "maxLength": 60}},
                                         []), Tier.JUST_DO, self._weather_alerts),
             Tool("show_weather_map", "Open a weather map in the browser. 'world', a continent or a country: "
-                 "the live world map, with temperature, clouds, rain, wind (moving streaks), humidity and "
+                 "the layered forecast map, with temperature, clouds, rain, wind (moving streaks), humidity and "
                  "pressure over the whole world, every country's numbers at its capital, the next 48 hours, NASA "
-                 "satellite clouds and storm alerts; start it on `layer`. Sri Lanka (the default) or a town: rain "
-                 "and temperature day by day for its towns, with rain radar.",
+                 "satellite clouds and storm alerts; start it on `layer`. Sri Lanka (the default) includes all "
+                 "layer buttons. A town defaults to daily rainfall; pass view='layers' or a layer to show its "
+                 "layer controls. For Sri Lanka's 16-town daily rain map, pass view='daily'. The daily view "
+                 "has rain radar and a day slider, without the forecast layer buttons.",
                  _obj({"area": {**text, "maxLength": 60},
+                       "view": {"type": "string", "enum": ["layers", "daily"]},
                        "layer": {"type": "string", "enum": list(LAYERS)}}, []),
                  Tier.JUST_DO, self._show_weather_map, verify=self._map_saved),
             Tool("map_view", "Move the map open in Jarvis's window: focus on a place (it zooms there), zoom in or "

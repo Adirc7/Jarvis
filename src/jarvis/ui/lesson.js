@@ -111,6 +111,130 @@ window.JarvisLesson = (function () {
   // ======================= the library =======================
   const SCENES = {};
 
+  // Fixed, inspectable toy regression: all nine feature pairs, y = 2*x1 - x2 + 1.
+  // No generated JavaScript, WebGL or CDN is needed for this learning scene.
+  SCENES.supervised_learning = (box, p0) => {
+    const samples = [-1, 0, 1].flatMap(x1 => [-1, 0, 1].map(x2 => ({ x1, x2, y: 2 * x1 - x2 + 1 })));
+    const held = { x1: 0.5, x2: -0.5, y: 2.5 };
+    const out = readout(box);
+    let phase, alpha, steps, targetSteps, elapsed, history, model;
+    const estimate = (m, q) => m.w1 * q.x1 + m.w2 * q.x2 + m.b;
+    const mse = m => samples.reduce((sum, q) => sum + (estimate(m, q) - q.y) ** 2, 0) / samples.length;
+    function publish() {
+      const values = { phase, iterations: String(steps), targetIterations: String(targetSteps), mse: String(mse(model)),
+                       learningRate: String(alpha), w1: String(model.w1), w2: String(model.w2),
+                       bias: String(model.b), heldOutPrediction: String(estimate(model, held)) };
+      Object.assign(box.dataset, values); Object.assign(out.dataset, values);
+      const names = { data: "Nine labelled training examples", prediction: "Initial model: all predictions are zero",
+                      loss: "Residuals: prediction minus observed target", train: "Gradient descent fits the plane",
+                      predict: "Held-out feature pair: (0.5, -0.5)" };
+      out.textContent = `${names[phase]} · steps ${steps} · MSE ${mse(model).toFixed(6)}` +
+        (phase === "predict" ? ` · prediction ${estimate(model, held).toFixed(3)} · target 2.500` :
+          ` · w₁ ${model.w1.toFixed(3)}, w₂ ${model.w2.toFixed(3)}, b ${model.b.toFixed(3)}`);
+    }
+    function configure(p = {}) {
+      phase = ["data", "prediction", "loss", "train", "predict"].includes(p.phase) ? p.phase : "train";
+      alpha = Math.max(0.01, Math.min(0.3, Number(p.learning_rate) || 0.08));
+      const requested = Number.isFinite(Number(p.iterations)) ? Number(p.iterations) : 40;
+      targetSteps = ["data", "prediction", "loss"].includes(phase) ? 0 : Math.max(0, Math.min(120, Math.round(requested)));
+      model = { w1: 0, w2: 0, b: 0 }; history = [{ ...model, loss: mse(model) }];
+      for (let i = 0; i < targetSteps; i++) {
+        const gradient = samples.reduce((g, q) => {
+          const error = estimate(model, q) - q.y;
+          g.w1 += 2 * error * q.x1 / samples.length;
+          g.w2 += 2 * error * q.x2 / samples.length;
+          g.b += 2 * error / samples.length;
+          return g;
+        }, { w1: 0, w2: 0, b: 0 });
+        model = { w1: model.w1 - alpha * gradient.w1, w2: model.w2 - alpha * gradient.w2,
+                  b: model.b - alpha * gradient.b };
+        history.push({ ...model, loss: mse(model) });
+      }
+      steps = phase === "train" ? 0 : targetSteps; elapsed = 0;
+      model = history[steps]; publish();
+    }
+    configure(p0);
+    const view = canvas2d(box, (ctx, w, h, dt) => {
+      if (phase === "train" && steps < targetSteps) {
+        elapsed += dt;
+        const next = Math.min(targetSteps, Math.floor(elapsed * targetSteps / 2));
+        if (next !== steps) { steps = next; model = history[steps]; publish(); }
+      }
+      const c = C(), compact = w < 600, bottom = Math.max(48, out.offsetHeight + 24);
+      const showGraph = !compact || h >= 330;
+      const area = { x: 15, y: 40, w: compact ? w - 30 : w * 0.66 - 20,
+                     h: compact ? Math.max(100, showGraph ? (h - bottom) * 0.66 - 40 : h - bottom - 60) : h - bottom - 50 };
+      const graph = !showGraph ? { x:0, y:0, w:0, h:0 } : compact ?
+                              { x: 48, y: area.y + area.h + 50, w: w - 72, h: Math.max(45, h - bottom - area.y - area.h - 62) } :
+                              { x: w * 0.69 + 22, y: 80, w: w * 0.31 - 45, h: h - bottom - 110 };
+      label(ctx, "Supervised learning · y = 2x₁ − x₂ + 1", 16, 23, c.text, w < 380 ? 12 : 15);
+      const raw = q => ({ x: 0.85 * q.x1 + 0.6 * q.x2, y: 0.34 * q.x1 - 0.43 * q.x2 - 0.45 * q.y });
+      const bounds = [-1.35, 1.35].flatMap(x1 => [-1.35, 1.35].flatMap(x2 => [-2.5, 4.6].map(y => raw({ x1, x2, y }))));
+      const xmin = Math.min(...bounds.map(q => q.x)), xmax = Math.max(...bounds.map(q => q.x));
+      const ymin = Math.min(...bounds.map(q => q.y)), ymax = Math.max(...bounds.map(q => q.y));
+      const scale = Math.min((area.w - 40) / (xmax - xmin), (area.h - 30) / (ymax - ymin));
+      const project = q => {
+        const r = raw(q); return { x: area.x + area.w / 2 + (r.x - (xmin + xmax) / 2) * scale,
+                                  y: area.y + area.h / 2 + (r.y - (ymin + ymax) / 2) * scale };
+      };
+      function line(a, b, colour, width = 1) {
+        const u = project(a), v = project(b); ctx.strokeStyle = colour; ctx.lineWidth = width;
+        ctx.beginPath(); ctx.moveTo(u.x, u.y); ctx.lineTo(v.x, v.y); ctx.stroke();
+      }
+      function dot(q, colour, radius = 4, hollow = false) {
+        const r = project(q); ctx.beginPath(); ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+        if (hollow) { ctx.strokeStyle = colour; ctx.lineWidth = 2; ctx.stroke(); }
+        else { ctx.fillStyle = colour; ctx.fill(); }
+      }
+      for (const n of [-1, 0, 1]) {
+        line({ x1: -1, x2: n, y: 0 }, { x1: 1, x2: n, y: 0 }, c.line);
+        line({ x1: n, x2: -1, y: 0 }, { x1: n, x2: 1, y: 0 }, c.line);
+      }
+      const origin = { x1: -1.25, x2: -1.25, y: 0 };
+      const axes = [{ end: { x1: 1.35, x2: -1.25, y: 0 }, label: "feature x₁" },
+                    { end: { x1: -1.25, x2: 1.35, y: 0 }, label: "feature x₂" },
+                    { end: { x1: -1.25, x2: -1.25, y: 4.6 }, label: "target y" }];
+      axes.forEach(a => { line(origin, a.end, c.muted); const p = project(a.end);
+        label(ctx, a.label, p.x, p.y - 7, c.muted, 11, "center"); });
+      if (phase !== "data") {
+        const corners = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x1,x2]) => project({ x1, x2, y: estimate(model, { x1, x2 }) }));
+        ctx.beginPath(); corners.forEach((p, i) => i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y)); ctx.closePath();
+        ctx.fillStyle = c.cyan; ctx.globalAlpha = 0.16; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.strokeStyle = c.cyan; ctx.lineWidth = 1.5; ctx.stroke();
+      }
+      samples.slice().sort((a,b) => a.x2 - b.x2).forEach(q => {
+        const prediction = { ...q, y: estimate(model, q) };
+        if (["loss", "train", "predict"].includes(phase)) line(q, prediction, c.red, phase === "loss" ? 2 : 1);
+        if (phase !== "data") dot(prediction, c.cyan, 5, true);
+        dot(q, c.amber, 3.8);
+      });
+      if (phase === "predict") {
+        const prediction = { ...held, y: estimate(model, held) };
+        line({ ...held, y: 0 }, prediction, c.green, 2); dot(prediction, c.green, 7);
+        const p = project(prediction); label(ctx, "new input", p.x + 10, p.y - 10, c.green, 12);
+      }
+      label(ctx, "● observed targets", area.x + 2, area.y + area.h + 5, c.amber, 11);
+      if (phase !== "data") label(ctx, "○ model predictions", area.x + area.w / 2, area.y + area.h + 5, c.cyan, 11);
+      if (graph.w > 40 && graph.h > 30) {
+        label(ctx, "Training loss (MSE)", graph.x + graph.w / 2, graph.y - 17, c.text, 12, "center");
+        ctx.strokeStyle = c.muted; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(graph.x, graph.y);
+        ctx.lineTo(graph.x, graph.y + graph.h); ctx.lineTo(graph.x + graph.w, graph.y + graph.h); ctx.stroke();
+        const maxLoss = history[0].loss, xStep = i => graph.x + graph.w * i / Math.max(1, targetSteps);
+        const yLoss = loss => graph.y + graph.h * (1 - loss / maxLoss);
+        ctx.strokeStyle = c.cyan; ctx.lineWidth = 2; ctx.beginPath();
+        history.slice(0, steps + 1).forEach((m,i) => i ? ctx.lineTo(xStep(i), yLoss(m.loss)) : ctx.moveTo(xStep(i), yLoss(m.loss))); ctx.stroke();
+        const last = history[steps]; ctx.fillStyle = c.cyan; ctx.beginPath();
+        ctx.arc(xStep(steps), yLoss(last.loss), 3, 0, Math.PI * 2); ctx.fill();
+        label(ctx, maxLoss.toFixed(2), graph.x - 5, graph.y + 4, c.muted, 11, "right");
+        label(ctx, "0", graph.x - 5, graph.y + graph.h, c.muted, 11, "right");
+        label(ctx, "0", graph.x, graph.y + graph.h + 15, c.muted, 11, "center");
+        if (targetSteps) label(ctx, String(targetSteps), graph.x + graph.w, graph.y + graph.h + 15, c.muted, 11, "center");
+        if (!compact) label(ctx, "gradient steps", graph.x + graph.w / 2, graph.y + graph.h + 32, c.muted, 11, "center");
+      }
+    });
+    return { update: configure, stop: view.stop };
+  };
+
   SCENES.gas_box = (box, p0) => {
     let p = p0, parts = [], wall = p.wall;
     const out = readout(box);
@@ -465,6 +589,21 @@ window.JarvisLesson = (function () {
   // ---- diagrams, pictures, formulas, the model's own sketch ----
   let mermaidReady = null, uid = 0;
   async function diagram(box, vis) {
+    // A failed generated picture has a local, step-specific summary. It must not
+    // depend on the network that may have caused the original drawing to fail.
+    if (vis.fallback_text) {
+      const holder = el("div", "diagram summarydiagram");
+      holder.setAttribute("role", "img"); holder.setAttribute("aria-label", vis.fallback_title + ": " + vis.fallback_text);
+      holder.append(el("div", "summarytopic", vis.fallback_title || "This step"));
+      const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      arrow.setAttribute("width", "28"); arrow.setAttribute("height", "38"); arrow.setAttribute("aria-hidden", "true");
+      const link = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      link.setAttribute("d", "M14 2V33M6 25L14 33 22 25"); link.setAttribute("fill", "none");
+      link.setAttribute("stroke", C().cyan); link.setAttribute("stroke-width", "2"); arrow.append(link);
+      holder.append(arrow, el("div", "summarydetail", vis.fallback_text));
+      if (vis.fallback_note) holder.append(el("div", "summarynote", vis.fallback_note));
+      box.append(holder); return { stop() {} };
+    }
     const holder = el("div", "diagram"); box.append(holder);
     try {
       await load("mermaid");
@@ -491,23 +630,107 @@ window.JarvisLesson = (function () {
     box.append(f); return f;
   }
   const SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src data: blob:";
+  function sketchGuard(channel) {
+    let failed = false, ready = false, glPainted = false;
+    const send = data => parent.postMessage(Object.assign({ jarvisSketch: channel }, data), "*");
+    const fail = message => { if (!failed) { failed = true; send({sketchError: String(message).slice(0, 300)}); } };
+    window.addEventListener("error", event => {
+      const resource = event.target && event.target.tagName === "SCRIPT";
+      fail(resource ? "A required drawing library could not load." : event.message || "The drawing failed.");
+    }, true);
+    window.addEventListener("unhandledrejection", event => { event.preventDefault(); fail(event.reason && event.reason.message || event.reason || "The drawing failed."); });
+    window.addEventListener("securitypolicyviolation", event => fail("The drawing requested a blocked resource: " + event.violatedDirective));
+    // WebGL buffers may be cleared after presentation. Observe them immediately
+    // after a draw, rather than falsely treating a later cleared buffer as blank.
+    for (const name of ["WebGLRenderingContext", "WebGL2RenderingContext"]) {
+      const proto = window[name] && window[name].prototype;
+      if (!proto) continue;
+      for (const method of ["drawArrays", "drawElements"]) {
+        const original = proto[method];
+        if (!original) continue;
+        proto[method] = function (...args) {
+          const result = original.apply(this, args);
+          if (!glPainted && !failed && !this.getParameter(this.FRAMEBUFFER_BINDING)) {
+            const w = this.drawingBufferWidth, h = this.drawingBufferHeight;
+            if (w > 1 && h > 1 && w * h <= 4000000) {
+              const pixels = new Uint8Array(w * h * 4);
+              this.readPixels(0, 0, w, h, this.RGBA, this.UNSIGNED_BYTE, pixels);
+              for (let i = 16; i < pixels.length; i += 32) {
+                if (Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i+1] - pixels[1]) + Math.abs(pixels[i+2] - pixels[2]) > 24) { glPainted = true; break; }
+              }
+            }
+          }
+          return result;
+        };
+      }
+    }
+    function visible(node) {
+      const r = node.getBoundingClientRect(), s = getComputedStyle(node);
+      return r.width > 1 && r.height > 1 && s.display !== "none" && s.visibility !== "hidden" && Number(s.opacity) !== 0;
+    }
+    function painted() {
+      if (glPainted) return true;
+      for (const canvas of document.querySelectorAll("canvas")) {
+        if (!visible(canvas) || canvas.width < 2 || canvas.height < 2) continue;
+        try {
+          const ctx = canvas.getContext("2d");
+          if (!ctx) continue;
+          const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 16; i < pixels.length; i += 32) {
+            if (Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i+1] - pixels[1]) + Math.abs(pixels[i+2] - pixels[2]) + Math.abs(pixels[i+3] - pixels[3]) > 24) return true;
+          }
+        } catch (_) { /* The WebGL path above checks its own pixels. */ }
+      }
+      for (const svg of document.querySelectorAll("svg")) {
+        if (visible(svg) && svg.querySelector("path,rect,circle,ellipse,line,polygon,polyline,text")) return true;
+      }
+      if (document.body) {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode, parent = node.parentElement;
+          if (node.textContent.trim() && parent && !parent.closest("script,style") && visible(parent)) return true;
+        }
+      }
+      return false;
+    }
+    const probe = setInterval(() => {
+      if (failed) { clearInterval(probe); return; }
+      if (painted()) { ready = true; clearInterval(probe); send({sketchReady:true}); }
+    }, 100);
+    setTimeout(() => { if (!ready && !failed) { clearInterval(probe); fail("No visible drawing appeared. The code may be incomplete or empty."); } }, 2800);
+  }
   function sketch(box, vis, onError) {
     const note = el("div", "sketchnote", "A sketch drawn by the model, not a tested scene: it can be wrong.");
-    if (!vis.code) { box.append(el("div", "empty", "The model couldn't draw this one.")); return { stop() {} }; }
+    if (!vis.code) { box.append(el("div", "empty", "This picture could not be drawn.")); onError("The drawing code is empty."); return { stop() {} }; }
     const frame = el("iframe"); frame.setAttribute("sandbox", "allow-scripts"); frame.title = "the model's sketch";
-    frame.style.cssText = "width:100%;height:calc(100% - 24px);border:0;background:#03070d";
+    frame.style.cssText = "display:block;width:100%;height:calc(100% - 24px);border:0;background:#03070d";
+    const channel = "jarvis-sketch-" + (++uid);
     frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}">` +
-      `<style>html,body{margin:0;height:100%;background:#03070d;color:#eaf5ff;font-family:sans-serif;overflow:hidden}</style>` +
-      `<script>window.onerror=function(m){parent.postMessage({sketchError:String(m).slice(0,300)},"*")};<\/script>` +
-      `<script src="${LIBS.three}"><\/script></head><body>${vis.code}</body></html>`;
-    const listen = e => { if (e.source === frame.contentWindow && e.data && e.data.sketchError) onError(String(e.data.sketchError)); };
+      `<style>html,body{margin:0;width:100%;height:100%;background:#03070d;color:#eaf5ff;font-family:sans-serif;overflow:hidden}canvas{display:block;max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain}</style>` +
+      `<script>(${sketchGuard.toString()})(${JSON.stringify(channel)});<\/script>` +
+      (/\bTHREE\b/.test(vis.code) ? `<script src="${LIBS.three}"><\/script>` : "") +
+      `</head><body>${vis.code}</body></html>`;
+    let reported = false, disposed = false;
+    const fail = message => {
+      if (disposed || reported) return;
+      reported = true; clearTimeout(watchdog); frame.remove();
+      box.append(el("div", "empty sketchfailure", "This picture could not be drawn. Jarvis is checking it."));
+      note.textContent = "Restoring a visual for this step.";
+      onError(String(message).slice(0, 300));
+    };
+    const watchdog = setTimeout(() => fail("The drawing did not become ready."), 5500);
+    const listen = e => {
+      if (e.source !== frame.contentWindow || !e.data || e.data.jarvisSketch !== channel) return;
+      if (e.data.sketchReady) clearTimeout(watchdog);
+      if (e.data.sketchError) fail(e.data.sketchError);
+    };
     window.addEventListener("message", listen);
     box.append(frame, note);
-    return { stop() { window.removeEventListener("message", listen); } };
+    return { stop() { disposed = true; clearTimeout(watchdog); window.removeEventListener("message", listen); frame.remove(); } };
   }
 
   // ======================= the lesson player =======================
-  let lesson = null, current = null, shownIndex = -1, stage = null, formulaBox = null, onSketchError = () => {};
+  let lesson = null, current = null, shownIndex = -1, stage = null, formulaBox = null, onSketchError = () => {}, drawGeneration = 0;
   function effective(i) { for (let k = i; k >= 0; k--) if (lesson.steps[k].visual) return { visual: lesson.steps[k].visual, from: k }; return { visual: null, from: -1 }; }
   async function show(i) {
     if (!lesson || !stage) return;
@@ -520,6 +743,7 @@ window.JarvisLesson = (function () {
       current.api.update(visual.params); current.visual = visual; return;          // the same scene, new numbers: change it in place
     }
     if (current && current.api && current.api.stop) current.api.stop();
+    const generation = ++drawGeneration;
     stage.textContent = ""; current = null;
     if (!visual) { if (!step.formula) stage.append(el("div", "empty", "")); return; }
     const box = el("div", "scenebox"); stage.append(box);
@@ -534,7 +758,7 @@ window.JarvisLesson = (function () {
       else if (visual.kind === "sketch") api = sketch(box, visual, msg => onSketchError(from, msg));
       else if (visual.kind === "pview" && window.JarvisProblem) api = window.JarvisProblem.drawView(box, visual.data);
     } catch (err) { box.textContent = ""; box.append(el("div", "empty", "This picture couldn't be drawn (" + err.message + ").")); }
-    if (shownIndex !== i) { if (api && api.stop) api.stop(); return; }            // moved on while it loaded
+    if (shownIndex !== i || generation !== drawGeneration) { if (api && api.stop) api.stop(); return; }
     current = { visual, api };
   }
   const THREE_SCENES = ["waves_3d", "field_3d"];
@@ -542,15 +766,19 @@ window.JarvisLesson = (function () {
     stop(); lesson = data; stage = parts.stage; formulaBox = parts.formula; onSketchError = parts.onSketchError || (() => {});
     const kinds = lesson.steps.map(s => s.visual).filter(Boolean);           // start the downloads now, not at the step
     if (kinds.some(v => v.kind === "surface" || (v.kind === "scene" && THREE_SCENES.includes(v.name)))) load("three").catch(() => {});
-    if (kinds.some(v => v.kind === "diagram")) load("mermaid").catch(() => {});
+    if (kinds.some(v => v.kind === "diagram" && !v.fallback_text)) load("mermaid").catch(() => {});
     stage.textContent = ""; formulaBox.textContent = "";
   }
-  function patch(index, code) {                                                     // the model fixed its sketch
+  function patch(index, code, visual) {
     if (!lesson || !lesson.steps[index] || !lesson.steps[index].visual) return;
-    lesson.steps[index].visual = Object.assign({}, lesson.steps[index].visual, { code });
-    if (current && effective(shownIndex).from === index) { if (current.api && current.api.stop) current.api.stop(); current = null; show(shownIndex); }
+    if (visual && typeof visual === "object") lesson.steps[index].visual = visual;
+    else if (typeof code === "string") lesson.steps[index].visual = Object.assign({}, lesson.steps[index].visual, { code });
+    else return;
+    if (shownIndex >= 0 && effective(shownIndex).from === index) {
+      if (current && current.api && current.api.stop) current.api.stop(); current = null; show(shownIndex);
+    }
   }
-  function stop() { if (current && current.api && current.api.stop) current.api.stop(); current = null; lesson = null; shownIndex = -1; }
+  function stop() { ++drawGeneration; if (current && current.api && current.api.stop) current.api.stop(); current = null; lesson = null; shownIndex = -1; }
   // A 3D surface anywhere in the window (the board draws MATLAB's surfaces with it): {z: [[...]]}
   function surfaceIn(el, vis) { return surface(el, vis); }
   // 3D curves (MATLAB's plot3): {curves: [{points: [[x, y, z], ...]}]}, scaled to fit, drag to turn

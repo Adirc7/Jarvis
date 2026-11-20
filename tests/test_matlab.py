@@ -252,7 +252,11 @@ async def test_a_refused_board_still_gets_an_answer_in_words(settings, tmp_path)
     assert "couldn't use the arguments" in model.requests[1]["messages"][0]["content"]
 
 
-async def test_asked_to_do_it_in_matlab_the_model_must_run_it(settings, tmp_path):
+@pytest.mark.parametrize("question", [
+    "solve y double dash plus half y dash plus 4y equals 0 in MATLAB and plot it",
+    "මැට්ලැබ් වලින් pendulum එක simulate කරන්න",
+])
+async def test_asked_to_do_it_in_matlab_the_model_must_run_it(settings, tmp_path, question):
     """1 Nov: "One moment, sir.", then "Done, I've plotted it" with nothing run, then the code read aloud."""
     model = TwoStep("run_matlab", json.dumps({"title": "ODE", "code": ODE}), ["It decays to zero."])
     t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=lambda *a: True, popen=FakeRun())
@@ -260,7 +264,7 @@ async def test_asked_to_do_it_in_matlab_the_model_must_run_it(settings, tmp_path
               out=lambda *a, **k: None, matlab=t)
     from types import SimpleNamespace as NS
     app.view = NS(publish=lambda *a, **k: None, viewers=1, url="http://127.0.0.1:1/")
-    await app.handle_text("solve y double dash plus half y dash plus 4y equals 0 in MATLAB and plot it")
+    await app.handle_text(question)
     forced = {"type": "function", "function": {"name": "run_matlab"}}
     assert model.requests[0]["tool_choice"] == forced
     assert "Never say you ran or plotted" in model.requests[0]["messages"][0]["content"]
@@ -272,6 +276,23 @@ async def test_asked_to_do_it_in_matlab_the_model_must_run_it(settings, tmp_path
     app._matlab_at -= 11 * 60
     assert not app._wants_matlab_run("run it again")                                   # long moved on
     assert not app._wants_matlab_run("why does it oscillate?")
+
+
+@pytest.mark.parametrize("question", ["simulate it again", "draw the graph again"])
+async def test_a_visual_followup_to_matlab_still_runs_matlab(settings, tmp_path, question):
+    from types import SimpleNamespace as NS
+
+    model = TwoStep("run_matlab", json.dumps({"title": "ODE", "code": ODE}), ["It decays to zero."])
+    run = FakeRun()
+    tool = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=lambda *a: True, popen=run)
+    app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("groq", "m", model)]),
+              out=lambda *a, **k: None, matlab=tool)
+    app.view = NS(publish=lambda *a, **k: None, viewers=1, url="http://127.0.0.1:1/")
+    app.history = [{"role": "user", "content": "Solve the damped oscillator in MATLAB."},
+                   {"role": "assistant", "content": "It decays to zero."}]
+    assert await app.handle_text(question) == "It decays to zero."
+    assert model.requests[0]["tool_choice"]["function"]["name"] == "run_matlab"
+    assert len(run.commands) == 1 and app.lesson is None
 
 
 def test_errors_are_read_whole_and_broken_strings_are_joined(tmp_path):

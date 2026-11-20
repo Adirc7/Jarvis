@@ -5,6 +5,7 @@ import json
 import math
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace as NS
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -19,7 +20,7 @@ from jarvis.knowledge.world_weather import (
     samples,
     world_for_the_model,
 )
-from jarvis.knowledge.world_weather_map import page, save_world_map
+from jarvis.knowledge.world_weather_map import LAYER_MARKER, page, save_world_map, supports_layers
 from jarvis.tools.info import InfoTools
 
 NOW = datetime(2026, 11, 3, 9, 30, tzinfo=UTC)
@@ -132,7 +133,7 @@ def test_the_page_carries_the_numbers_and_escapes_what_it_shows(tmp_path):
     assert path.name.startswith("weather-map ") and path.name.endswith(" world.html")   # Jarvis's window finds it
 
 
-def test_world_continent_and_country_maps_and_the_towns_map_for_sri_lanka(tmp_path):
+def test_world_continent_and_country_maps_include_layers_for_sri_lanka(tmp_path):
     opened, shown = [], []
     info = InfoTools(tmp_path / "Jarvis", opener=opened.append, now=lambda: NOW,
                      screen=lambda kind, data: shown.append((kind, data)) or True,
@@ -147,10 +148,78 @@ def test_world_continent_and_country_maps_and_the_towns_map_for_sri_lanka(tmp_pa
     assert info.call("show_weather_map", '{"area": "Asia"}').status == "done"
     before = len(opened)
     out = info.call("show_weather_map", '{"area": "Sri Lanka"}')
-    assert out.status == "done" and not opened[before].endswith("world.html") and "Wettest today" in out.result.data["for_model"]
+    assert out.status == "done" and opened[before].endswith("world.html")
+    assert "Asked about: Sri Lanka (Colombo)" in out.result.data["for_model"]
+    assert '"layer":"temperature"' in Path(out.result.data["path"]).read_text(encoding="utf-8")
     out = info.call("map_view", '{"action": "layer", "layer": "wind"}')
     assert out.result.summary == "Showing the wind." and shown[-1] == ("map_cmd", {"action": "layer", "layer": "wind"})
     assert info.call("map_view", '{"action": "layer"}').status == "failed"
+
+
+@pytest.mark.parametrize("area", [None, "Sri Lanka", "Lanka", "SriLanka", "LK"])
+def test_sri_lanka_opens_with_clickable_layer_controls_by_default(tmp_path, area):
+    info = InfoTools(tmp_path / "Jarvis", weather=Weather(get=Web()), opener=lambda u: None, now=lambda: NOW)
+    args = {"layer": "clouds"}
+    if area is not None:
+        args["area"] = area
+    out = info.call("show_weather_map", json.dumps(args))
+    assert out.status == "done"
+    path = Path(out.result.data["path"])
+    html = path.read_text(encoding="utf-8")
+    assert supports_layers(path) and 'id="layers"' in html and '"layer":"clouds"' in html
+    assert "setView([7.9, 80.8], 7)" in html and "Weather: Sri Lanka" in html
+
+
+def test_daily_rainfall_remains_available_and_requested_town_layers_are_not_ignored(tmp_path):
+    info = InfoTools(tmp_path / "Jarvis", weather=Weather(get=Web()), opener=lambda u: None, now=lambda: NOW)
+    out = info.call("show_weather_map", '{"view": "daily"}')
+    html = Path(out.result.data["path"]).read_text(encoding="utf-8")
+    assert out.status == "done" and "Rain this day" in html and not supports_layers(Path(out.result.data["path"]))
+    assert "no temperature/cloud/wind layer controls" in out.result.data["for_model"]
+    for args in ({"area": "Kaduwela", "layer": "clouds"}, {"area": "Kaduwela", "view": "layers"}):
+        out = info.call("show_weather_map", json.dumps(args))
+        html = Path(out.result.data["path"]).read_text(encoding="utf-8")
+        assert out.status == "done" and supports_layers(Path(out.result.data["path"]))
+        assert '"layer":"' + args.get("layer", "temperature") + '"' in html
+        assert "setView([6.933, 79.983], 9)" in html
+
+
+def test_layer_commands_are_rejected_for_daily_and_news_maps(settings, tmp_path):
+    from jarvis.app import App
+    from jarvis.knowledge.news_map import page as news_page
+    from jarvis.knowledge.weather_map import page as daily_page
+    from jarvis.telemetry import Telemetry
+
+    info = InfoTools(tmp_path / "Jarvis", opener=lambda u: None)
+    app = App(settings, Telemetry.disabled(), info=info, out=lambda *a, **k: None)
+    events = []
+    app.view = NS(viewers=1, publish=lambda kind, **data: events.append((kind, data)))
+    path = tmp_path / "map.html"
+    app._latest_map = lambda: path
+    info.screen = app._screen
+    for html in (daily_page([], [], "Weather: Sri Lanka", NOW), news_page([], "News", NOW)):
+        path.write_text(html, encoding="utf-8")
+        assert "window.jarvisLayer" in html  # shared command listener alone doesn't support layers
+        out = info.call("map_view", '{"action": "layer", "layer": "clouds"}')
+        assert out.status == "failed" and "layer controls first" in out.text and events == []
+
+    world = WorldWeather(get=Web(), now=lambda: NOW).get_world()
+    html = page(world, [], "Weather: Sri Lanka", NOW)
+    for supported in (html, html.replace(LAYER_MARKER, "")):  # persisted world pages still work
+        path.write_text(supported, encoding="utf-8")
+        assert info.call("map_view", '{"action": "layer", "layer": "clouds"}').result.ok
+        assert events[-1] == ("map_cmd", {"action": "layer", "layer": "clouds"})
+    events.clear()
+    app.view.viewers = 0
+    assert info.call("map_view", '{"action": "layer", "layer": "clouds"}').status == "failed"
+    assert events == []
+
+
+def test_unreadable_map_does_not_claim_layer_support(tmp_path):
+    assert not supports_layers(tmp_path / "missing.html")
+    path = tmp_path / "invalid.html"
+    path.write_bytes(b"\xff\xfe")
+    assert not supports_layers(path)
 
 
 def test_offline_the_world_map_says_so(tmp_path):

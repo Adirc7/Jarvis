@@ -119,10 +119,11 @@ CAR_TEXT = ("Solve this problem: a car starts from rest and accelerates at 2.5 m
             "speed for 20 s, then brakes with ABS at 6 m/s^2 until it stops. (a) top speed (b) distance accelerating")
 
 
-async def test_jarvis_opens_the_problem_and_goes_part_by_part(settings):
+@pytest.mark.parametrize("prefix", ["", "Visualise and "])
+async def test_jarvis_opens_the_problem_and_goes_part_by_part(settings, prefix):
     plan = (HERE / "car.json").read_text(encoding="utf-8")
     app, model, said, events = lesson_app(settings, plan)
-    reply = await app.handle_text(CAR_TEXT)
+    reply = await app.handle_text(prefix + CAR_TEXT)
     assert reply.startswith("A car: accelerate, cruise, brake with ABS. 5 parts.")
     assert "Plan it. JSON only." in model.requests[0]["messages"][-1]["content"]
     shown = kinds(events, "problem")[-1]
@@ -149,13 +150,14 @@ async def test_jarvis_opens_the_problem_and_goes_part_by_part(settings):
     assert "(Jarvis opened a worked problem" in note
 
 
-async def test_a_question_about_the_step_goes_to_the_model_with_the_problem_in_view(settings):
+@pytest.mark.parametrize("question", ["why do we divide the speed by the deceleration here?", "visualise part c"])
+async def test_a_question_about_the_step_goes_to_the_model_with_the_problem_in_view(settings, question):
     plan = (HERE / "car.json").read_text(encoding="utf-8")
     app, model, said, events = lesson_app(settings, plan, "Because the speed falls to zero.")
     await app.handle_text(CAR_TEXT)
     await app.handle_text("part c")
     await app.handle_text("next step")
-    reply = await app.handle_text("why do we divide the speed by the deceleration here?")
+    reply = await app.handle_text(question)
     assert reply == "Because the speed falls to zero."
     system = model.requests[-1]["messages"][0]["content"]
     assert "The user is on part (c), step 1: Time to stop" in system and "'This' and 'it' mean that step" in system

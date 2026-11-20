@@ -61,7 +61,12 @@ def settings(tmp_path):
     s.raw["tools"]["matlab"] = False                  # nor run MATLAB or Octave
     s.raw.setdefault("ollama", {})["start"] = False   # nor start Ollama
     s.raw.setdefault("window", {})["enabled"] = False # nor open the window
+    # Preference-worker lifecycle is exercised explicitly by its own tests.
+    s.raw.setdefault("personalization", {})["enabled"] = False
     s.raw.setdefault("general", {})["log_dir"] = str(tmp_path / "logs")
+    # Ordinary app tests use the rules, regardless of the model trained on this computer.
+    # Model-loading tests provide their own small fixture explicitly.
+    s.raw.setdefault("intents", {})["model"] = str(tmp_path / "intent.joblib")
     # the stand-in's pairs and models in the test's own folder, and no e5 download
     s.raw.setdefault("standin", {}).update(data_dir=str(tmp_path / "standin"), model_dir=str(tmp_path / "models"),
                                            encoder="tfidf", auto_train=False)

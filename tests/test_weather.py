@@ -142,7 +142,7 @@ def test_the_weather_tools(tmp_path):
     assert info.call("get_weather", json.dumps({"places": ["a", "b", "c", "d", "e", "f", "g"]})).status == "refused"
     country = info.call("get_weather", '{"places": ["India"]}').result.data["for_model"]
     assert "one point near the middle of the country" in country
-    out = info.call("show_weather_map", "{}")
+    out = info.call("show_weather_map", '{"view": "daily"}')
     assert out.status == "done" and opened[0].startswith("file:") and "weather-map" in opened[0]
     assert "Wettest today" in out.result.data["for_model"]
     out = info.call("weather_alerts", '{"country": "Japan"}')

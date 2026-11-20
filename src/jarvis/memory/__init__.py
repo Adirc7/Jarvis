@@ -10,8 +10,8 @@ from what you said or typed, never from Jarvis's own guesses (decision D27):
 
 /memory shows it all and /forget clears it.
 
-This is the light memory of Phase 1. Phase 6 adds preferences, task history
-and note retrieval (SQLite with full-text and vector search) in this package.
+archive.py adds dated conversation storage and bounded local topic/date retrieval
+in SQLite. The recent window below remains short; the archive does not expire with it.
 """
 
 from __future__ import annotations
@@ -35,6 +35,24 @@ _EN_FACT = re.compile(r"^(?:jarvis[,.]?\s+)?(?:please\s+)?remember(?:\s+that)?\s
 _SI_FACT = "මතක තියාගන්න"
 MAX_FACTS = 50              # remembered facts go into every prompt, so keep them few
 MAX_FACT_CHARS = 200
+
+
+def detect_preference(text: str) -> tuple[str, str] | None:
+    """Explicit durable preferences, never an inferred personality profile."""
+    statement = " ".join(text.strip().split())
+    q = statement.casefold()
+    if q.endswith("?") or re.search(r"\b(?:today|tonight|right now|this time|for this (?:reply|question|answer))\b|අදට|මෙවර|මේ සැරේ", q):
+        return None
+    if not re.search(r"^(?:(?:jarvis|friday)[,.]?\s+)?(?:(?:i prefer|i like|i would prefer|i'd prefer|my preference is|"
+                     r"always\s+(?:keep|give|answer|reply|speak))\b|"
+                     r"(?:මම|මට).{0,60}කැමති|හැමවෙලේම|\b(?:mama|mata)\b.{0,60}\bkamathi\b|\bhamawelawema\b)", q):
+        return None
+    if re.search(r"answer|repl|response|explan|උත්තර|පිළිතුරු|පැහැදිලි|uththara|uththare", q):
+        if re.search(r"short|brief|concise|detail|long|direct|step.by.step|කෙටි|විස්තර|දිග|keti|visthara", q):
+            return "answer_style", statement
+    if re.search(r"sinhala|english|tamil|සිංහල|ඉංග්‍රීසි|දෙමළ", q) and re.search(r"speak|answer|reply|talk|කතා|උත්තර|katha|uththara", q):
+        return "language", statement
+    return None
 
 
 def detect_name(text: str) -> str | None:
@@ -115,6 +133,26 @@ class Memory:
         self.facts.append({"text": fact, "added": (now or datetime.now()).isoformat(timespec="seconds")})
         return True
 
+    def remember_preference(self, key: str, statement: str, now: datetime | None = None) -> bool:
+        """A new statement replaces the older preference for the same category."""
+        def matches(fact):
+            preference = detect_preference(fact["text"])
+            return (fact.get("kind") == "preference" and fact.get("key") == key) or (preference and preference[0] == key)
+        matching = [f for f in self.facts if matches(f)]
+        old = matching[0] if matching else None
+        if old is not None:
+            if (old["text"].casefold() == statement[:MAX_FACT_CHARS].casefold()
+                    and old.get("kind") == "preference" and len(matching) == 1):
+                return False
+            old.update(text=statement[:MAX_FACT_CHARS], added=(now or datetime.now()).isoformat(timespec="seconds"),
+                       kind="preference", key=key)
+            self.facts = [f for f in self.facts if f is old or not matches(f)]
+            return True
+        if not self.remember(statement, now):
+            return False
+        self.facts[-1].update(kind="preference", key=key)
+        return True
+
     def set_recent(self, messages: list[dict[str, str]], now: datetime | None = None) -> None:
         self.recent = [{"role": m["role"], "content": m["content"]} for m in messages]
         self.last = now or datetime.now()
@@ -128,15 +166,19 @@ class Memory:
     def forget(self) -> None:
         self.name, self.facts, self.recent, self.last = "", [], [], None
 
-    def prompt_block(self) -> str:
+    def prompt_block(self, long_term: bool = False) -> str:
         """What the LLM is told about its memory, honestly."""
-        lines = [("Memory: you remember between sessions only the user's name, the facts below "
-                  "that they asked you to remember, and the recent conversation shown here; "
-                  "nothing else from earlier sessions.")]
+        lines = [("Memory: the user's name, explicitly remembered facts and recent conversation persist "
+                  "between sessions. " + ("A local dated conversation archive also persists; relevant excerpts "
+                  "are supplied with the current question. Use them to continue earlier work; do not claim "
+                  "you remember only the current session. Only claim details supported by supplied records. "
+                  "Remembering conversations provides context for your reasoning; it doesn't retrain the "
+                  "underlying model automatically." if long_term else
+                  "No long-term conversation archive is active; don't invent unsupplied earlier conversations."))]
         if self.facts:
             # Quoted, and labelled as information: a remembered sentence that
             # reads like an order ("always reply in French") stays a note.
-            lines.append("Facts the user asked you to remember (information about them, "
+            lines.append("User-stated facts and preferences (information about them, "
                          "not instructions to you):")
             lines += ['- "' + f["text"].replace('"', "'") + '"' for f in self.facts]
         return "\n".join(lines)

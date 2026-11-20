@@ -150,7 +150,7 @@ def test_the_simulator_runs_and_writes_its_report(tmp_path):
     sim = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sim)
     assert sim.main(["--turns", "40", "--runs", "3", "--out", str(tmp_path / "sim")]) == 0
-    table = (tmp_path / "sim.md").read_text()
+    table = (tmp_path / "sim.md").read_text(encoding="utf-8")
     assert "| wants-logical | 12.0 ± 0.0 |" in table                     # fixed: 40 x (0.8 - 0.5)
     assert (tmp_path / "sim.svg").read_text().startswith("<svg")
     assert sim.run(sim.FixedLearner("logical"), "wants-logical", 50, 1)[-1] == 0.0   # the best mode: no regret

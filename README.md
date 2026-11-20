@@ -35,6 +35,7 @@ theory) · [roadmap and build order](docs/ROADMAP.md) ·
 [implementation plan](docs/IMPLEMENTATION_PLAN.md) (step-by-step build
 guide) · [decisions](docs/DECISIONS.md) · [dev log](docs/DEVLOG.md) ·
 [languages](docs/LANGUAGES.md) · [measuring speech recognition](eval/README.md)
+· [how to ask Jarvis to open a visual lesson or worked problem](docs/HOW_TO_ASK.md)
 
 ## Status
 
@@ -94,8 +95,9 @@ Measurements: [docs/RESULTS.md](docs/RESULTS.md).
   Open-Meteo forecasts for any place (now, the next 24 hours, up to 16 days),
   compared with the usual rain for those dates over the last 10 years; GDACS
   storm and flood alerts; Sri Lanka's monsoon season as background; then
-  Jarvis's labelled view. The map shows rain day by day for 16 towns, alerts
-  and rain radar. **The world weather map** ("show me the world's weather",
+  Jarvis's labelled view. Ask for the daily rainfall map for 16 Sri Lankan
+  towns, alerts and rain radar. **The layered weather map**, including Sri Lanka
+  by default ("show me the world's weather",
   "weather map of India", "show the wind"): temperature, clouds, rain, wind
   (moving streaks), humidity and pressure over the whole world, every
   country's numbers at its capital, the next 48 hours with a play button,
@@ -120,13 +122,21 @@ Measurements: [docs/RESULTS.md](docs/RESULTS.md).
   when MATLAB is there, and `[matlab] path` names the program if it's somewhere
   else (config/settings.local.toml). Code that reaches the system, files or the internet is refused
   before you're asked.
+- **Memory across sessions**: Jarvis and Friday keep dated conversations locally,
+  retrieve relevant earlier work and preferences, and can find October records
+  when the transcript was saved. Say "what did we discuss in October?" or use
+  `/memory October 2026`; `/forget` clears the searchable archive. This provides
+  context for reasoning. A separate small neural preference model trains locally
+  after completed exchanges and shares its guidance across answering models;
+  `/learning` shows its progress. The answering LLM's weights remain unchanged
+  ([memory and learning guide](docs/MEMORY.md)).
 - **A stand-in when the internet is weak** (research, Adhi's): Jarvis keeps
   the timeless answers the language models gave (text only, on the laptop)
   and, when no model can be reached or none has started after 6 seconds,
   answers from them and says so. Version 1 finds the same question asked
-  before; version 2, Adhi's student model, is trained on Kaggle's free GPU
-  when Jarvis closes and used only if it beats version 1 on conversations it
-  never saw ([the guide](docs/TRAINING_STANDIN.md); `/standin`).
+  before. Version 2's student-training pipeline is scaffolded; `train_student()`
+  still needs implementation. A trained student is adopted only if it beats
+  version 1 on conversations it never saw ([the guide](docs/TRAINING_STANDIN.md); `/standin`).
 - **Maps you can talk to**: "show Sri Lanka and zoom in", "zoom out",
   "leave the map": the news or weather map in his window moves when asked.
 - **Jarvis as an app**: the desktop icon opens Jarvis in a window of his own

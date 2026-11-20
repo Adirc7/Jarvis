@@ -38,6 +38,36 @@ def test_only_timeless_answers_are_kept(tmp_path):
     assert pair.route == "teach" and json.loads(log.path.read_text().splitlines()[0])["question"].startswith("what is entropy")
 
 
+@pytest.mark.parametrize("question", [
+    "I need the conversation in previous month that we made. I mean October.",
+    "I need you to learn from those conversations that we made in October",
+    "Do you remember what we discussed?",
+    "What is my project name?",
+    "Can you remember me after restarting?",
+    "ape kalin katha mathakda",
+    "අපි කලින් කතා කරපු දේවල් මතකද?",
+    "මට අපේ පරණ සංවාද මතක තියාගන්න ඕනේ",
+])
+def test_personal_recall_never_replays_a_stale_saved_answer(tmp_path, question):
+    from jarvis.standin import reply_for
+    from jarvis.standin.pairs import Pair
+
+    log = PairLog(tmp_path)
+    assert log.add(question, "I only remember this session.") is None
+    # Also reject an obsolete answer that was loaded before the rules changed.
+    old = Pair("old", "2026-10-21T08:00:00", question, "I only remember this session.")
+    lookup = Lookup([old], TfidfChars(), min_similarity=0)
+    assert reply_for(question, lookup) is None
+
+
+@pytest.mark.parametrize("question", [
+    "How does computer memory work?", "Explain human memory", "How does machine learning work?",
+    "Explain the October Revolution", "How do neural networks remember training data?",
+])
+def test_general_memory_and_learning_lessons_are_still_reusable(question):
+    assert keepable(question, "A timeless explanation.")
+
+
 def test_the_newest_pairs_are_kept_back_for_the_test(tmp_path):
     log = PairLog(tmp_path)
     start = datetime(2026, 11, 2, 9, 0)

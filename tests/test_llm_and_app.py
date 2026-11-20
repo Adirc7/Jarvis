@@ -282,6 +282,88 @@ async def test_the_last_model_left_has_no_deadline():
     assert await collect(llm.stream_text([{"role": "user", "content": "hi"}])) == "late, but here"
 
 
+@pytest.mark.parametrize("address", ["http://localhost:11434/v1", "http://127.0.0.1:11434/v1", "http://[::1]:11434/v1"])
+@pytest.mark.parametrize("avoid", [None, "cloud"])
+async def test_a_local_cold_start_is_not_aborted_by_a_later_cloud_provider(address, avoid):
+    local, cloud = SlowClient(0.15, ["Local model ready"]), FakeClient(["cloud backup"])
+    llm = FallbackLLM([Provider("local", "m", local, base_url=address), Provider("cloud", "m2", cloud)],
+                      routes={"general": ["cloud", "local"], "code": ["local"]},
+                      first_chunk_s={"default": 0.02})
+    # The general-route fallback (or avoid=) puts a cloud behind the local model.
+    assert await collect(llm.stream_text([], route="code", avoid=avoid)) == "Local model ready"
+    assert local.calls == 1 and cloud.calls == 0 and not llm.resting
+
+
+@pytest.mark.parametrize("stage", ["connection", "first_chunk"])
+async def test_stop_interrupts_a_cold_start_before_the_first_chunk(stage):
+    from conftest import FakeStream
+
+    entered, interrupted = asyncio.Event(), asyncio.Event()
+
+    class WaitingStream(FakeStream):
+        async def _gen(self):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+                yield None
+            finally:
+                interrupted.set()
+
+    class ColdClient(FakeClient):
+        async def create(self, *args, **kwargs):
+            if stage == "connection":
+                entered.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    interrupted.set()
+            self.last_stream = WaitingStream([])
+            return self.last_stream
+
+    client, backup, state = ColdClient(), FakeClient(["unused"]), SharedState()
+    llm = FallbackLLM([Provider("local", "m", client, base_url="http://localhost:11434/v1"),
+                       Provider("backup", "m2", backup)], first_chunk_s={"default": 0.01})
+    task = asyncio.create_task(collect(llm.stream_text([], state.token())))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        state.cancel_all()
+        assert await asyncio.wait_for(task, 1) == ""
+        assert interrupted.is_set() and backup.calls == 0 and not llm.resting
+        if stage == "first_chunk":
+            assert client.last_stream.closed
+    finally:
+        task.cancel()
+
+
+def test_local_clients_get_a_loading_timeout_while_cloud_timeouts_stay_short():
+    from jarvis.agent.llm import configured_providers
+    from jarvis.config import ProviderConfig
+
+    providers = configured_providers([
+        ProviderConfig("local", "http://localhost:11434/v1", "", "m"),
+        ProviderConfig("local2", "http://localhost:11434/v1", "", "m2"),
+        ProviderConfig("cloud", "https://cloud.example/v1", "", "m"),
+    ], timeout_s=20, local_timeout_s=90)
+    assert providers[0].client.timeout == 90 and providers[2].client.timeout == 20
+    assert providers[0].client is providers[1].client
+
+
+async def test_external_cancellation_closes_a_stream_that_just_finished_opening(monkeypatch):
+    wait = asyncio.wait
+
+    async def cancelled_at_resume(tasks, **kwargs):
+        done, _ = await wait(tasks, **kwargs)
+        assert done
+        raise asyncio.CancelledError
+
+    client = FakeClient(["ready"])
+    llm = llm_with(client)
+    monkeypatch.setattr(asyncio, "wait", cancelled_at_resume)
+    with pytest.raises(asyncio.CancelledError):
+        await collect(llm.stream_text([]))
+    assert client.last_stream.closed
+
+
 async def test_some_kinds_of_request_may_wait_longer():
     llm = FallbackLLM([Provider("p0", "m", SlowClient(0.2, ["worked it out"])), Provider("p1", "m2", FakeClient(["other"]))],
                       first_chunk_s={"default": 0.05, "maths": 2})

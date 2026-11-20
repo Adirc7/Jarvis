@@ -31,6 +31,16 @@ from .weather_map import LEVEL_COLOURS
 from .world_weather import World
 
 LAYERS = ("temperature", "clouds", "rain", "wind", "humidity", "pressure")
+LAYER_MARKER = '<meta name="jarvis-weather-layers" content="true">'
+
+
+def supports_layers(path: Path) -> bool:
+    """Recognise layered pages, including ones saved before capability metadata was added."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return LAYER_MARKER in text or "window.jarvisLayer = setLayer;" in text
 
 
 def map_data(world: World, alerts: list[Alert], focus: int | None = None, layer: str = "temperature") -> dict:
@@ -49,6 +59,7 @@ def map_data(world: World, alerts: list[Alert], focus: int | None = None, layer:
 
 HEAD = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="jarvis-weather-layers" content="true">
 <title>__TITLE__</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

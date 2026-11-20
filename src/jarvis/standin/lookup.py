@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .pairs import Pair
+from .pairs import Pair, keepable
 
 E5_MODEL = "intfloat/multilingual-e5-small"
 
@@ -95,6 +95,10 @@ class Lookup:
                 self._vectors = new if not self._vectors.size else np.vstack([self._vectors, new])
 
     def nearest(self, question: str) -> Match | None:
+        # Personal memory, permissions and old-session questions need fresh context,
+        # even if an obsolete denial is already present in a loaded lookup/student.
+        if not keepable(question, "candidate"):
+            return None
         with self._lock:
             if not self.pairs:
                 return None

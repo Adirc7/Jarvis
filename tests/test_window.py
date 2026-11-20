@@ -267,6 +267,108 @@ async def test_console_lines_still_work(settings):
     assert app.history[-1]["content"] == "Hi."
 
 
+async def test_closing_jarvis_cancels_a_pending_window_answer(settings):
+    import asyncio
+
+    import pytest
+    from conftest import FakeClient
+    from jarvis.agent.llm import FallbackLLM, Provider
+
+    entered, cancelled = asyncio.Event(), asyncio.Event()
+
+    class WaitingClient(FakeClient):
+        async def create(self, *args, **kwargs):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", WaitingClient())]),
+              out=lambda *a, **k: None)
+    task = asyncio.create_task(app._window_line("Explain angular momentum"))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        app._request_quit()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 1)
+        assert cancelled.is_set() and not app._active_turns and app.archive.stats()["count"] == 0
+        await app._window_line("A late UI request after closing")
+        assert not app._active_turns
+    finally:
+        task.cancel()
+
+
+async def test_quitting_during_a_console_answer_finishes_run_and_cleans_owned_ollama(settings, monkeypatch):
+    import asyncio
+
+    from conftest import FakeClient
+    from jarvis.agent.llm import FallbackLLM, Provider
+
+    entered = asyncio.Event()
+
+    class WaitingClient(FakeClient):
+        async def create(self, *args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+    app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", WaitingClient())]),
+              out=lambda *a, **k: None)
+    closed = []
+    app._ollama = SimpleNamespace(close=lambda stop_on_exit: closed.append(stop_on_exit))
+    app.standin = None
+    monkeypatch.setattr(app, "_note_machine", lambda: None)
+    monkeypatch.setattr(app, "_start_window", lambda: None)
+    app._input = lambda prompt: "Explain inertia"
+    settings.raw.setdefault("gestures", {})["enabled"] = False
+    task = asyncio.create_task(app.run(enable_hotkey=False))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        app._request_quit()
+        await asyncio.wait_for(task, 2)
+        assert closed == [True] and not app._active_turns
+        assert app._ollama_start.done()
+    finally:
+        task.cancel()
+
+
+@pytest.mark.parametrize("external_cancel", [False, True])
+async def test_quitting_during_greeting_still_cleans_ollama(settings, monkeypatch, external_cancel):
+    import asyncio
+
+    from conftest import FakeClient
+    from jarvis.agent.llm import FallbackLLM, Provider
+
+    entered = asyncio.Event()
+
+    async def greeting():
+        entered.set()
+        await asyncio.Event().wait()
+
+    app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", FakeClient())]),
+              out=lambda *a, **k: None)
+    closed = []
+    app._ollama = SimpleNamespace(close=lambda stop_on_exit: closed.append(stop_on_exit))
+    app.standin = None
+    monkeypatch.setattr(app, "_note_machine", lambda: None)
+    monkeypatch.setattr(app, "_start_window", lambda: None)
+    monkeypatch.setattr(app, "greet", greeting)
+    settings.raw.setdefault("gestures", {})["enabled"] = False
+    task = asyncio.create_task(app.run(enable_hotkey=False))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        if external_cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+        else:
+            app._request_quit()
+            await asyncio.wait_for(task, 2)
+        assert closed == [True] and app._ollama_start.done() and app._run_task is None
+    finally:
+        task.cancel()
+
+
 def test_the_page_tells_which_panel_and_gets_the_board():
     panels = []
     v = LiveView(port=0, on_ui=panels.append, board=lambda: {"title": "Gaussian", "steps": []})

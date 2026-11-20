@@ -262,9 +262,11 @@ async def test_show_me_and_the_tool_start_a_lesson_and_a_bad_plan_is_tried_again
     assert "isn't a usable plan" in retry[-1]["content"]
     assert "converging lens" in model.requests[1]["messages"][0]["content"]
     await app._lesson_task
-    reply = await app.handle_text("can you help me picture the field of a dipole")    # the model's call
+    reply = await app.handle_text("can you explain the field of a dipole")  # exercise the model's tool call
     assert reply == "Dipole: a lesson in 1 steps, in the window."
-    assert "'electric field of a dipole (focus: in 3D)'" in model.requests[4]["messages"][0]["content"]
+    prompt = model.requests[4]["messages"][0]["content"]
+    assert "can you explain the field of a dipole" in prompt
+    assert "electric field of a dipole (focus: in 3D)" in prompt
     assert kinds(events, "lesson")[-1]["id"] == 2
 
 
@@ -285,25 +287,29 @@ async def test_a_lesson_that_cant_be_planned_says_so(settings):
 async def test_the_model_sketches_what_no_scene_shows_and_fixes_it_once(settings):
     plan = {"title": "DNA", "steps": [
         {"say": "The double helix.", "show": {"sketch": "a rotating DNA double helix with labelled base pairs"}},
-        {"say": "Another sketch.", "show": {"sketch": "dropped: one sketch a lesson"}}]}
+        {"say": "Now look at the base pairs.", "show": {"sketch": "label the DNA base pairs"}}]}
     app, model, said, events = lesson_app(
         settings, "Want me to show it?", json.dumps(plan), "```html\n<canvas></canvas><script>helix()</script>\n```",
+        "<canvas></canvas><script>basePairs()</script>",
         "<canvas></canvas><script>fixedHelix()</script>")
     await app.handle_text("explain the structure of DNA")
     await app.handle_text("yes")
     await app._lesson_task
     shown = kinds(events, "lesson")[0]
     assert shown["steps"][0]["visual"]["code"] == "<canvas></canvas><script>helix()</script>"
-    assert shown["steps"][1]["visual"] is None
+    assert shown["steps"][1]["visual"]["code"] == "<canvas></canvas><script>basePairs()</script>"
     assert "rotating DNA double helix" in model.requests[2]["messages"][0]["content"]
+    assert "The double helix." in model.requests[2]["messages"][0]["content"]
+    assert "Now look at the base pairs." in model.requests[3]["messages"][0]["content"]
     app._window_ui({"sketch_error": "ReferenceError: helix is not defined", "step": 0})
     await asyncio.sleep(0.05)
     patch = kinds(events, "lesson_patch")
     assert patch == [{"id": 1, "step": 0, "code": "<canvas></canvas><script>fixedHelix()</script>"}]
-    assert "helix is not defined" in model.requests[3]["messages"][-1]["content"]
-    app._window_ui({"sketch_error": "again", "step": 0})                      # one repair a sketch
+    assert "helix is not defined" in model.requests[4]["messages"][-1]["content"]
+    app._window_ui({"sketch_error": "again", "step": 0})                      # one repair, then a diagram
     await asyncio.sleep(0.05)
-    assert len(model.requests) == 4 and len(kinds(events, "lesson_patch")) == 1
+    assert len(model.requests) == 5 and len(kinds(events, "lesson_patch")) == 2
+    assert kinds(events, "lesson_patch")[-1]["visual"]["kind"] == "diagram"
 
 
 def test_the_window_serves_the_lesson_and_takes_its_buttons():
@@ -349,8 +355,71 @@ def test_what_the_model_hears_about_the_lesson_afterwards():
     assert "[showing scene gas_box]" in text and "[showing plot]" in text
 
 
+@pytest.mark.parametrize("question", [
+    "Visualise how entropy grows when a gas spreads out",
+    "Explain entropy visually",
+    "Show how entropy grows in Jarvis's window",
+    "Show how entropy grows in Jarvis’s window",
+    "Entropy eka window eke pennanna",
+    "ඇනිමේෂන් එකක් එක්ක තරංග පෙන්නන්න",
+    "Visualise how the genetic code becomes a protein",
+])
+async def test_a_direct_visual_request_opens_the_window_and_plans_without_a_chat_turn(settings, question):
+    app, model, _, events = lesson_app(settings, json.dumps(PLAN), viewers=0)
+    reply = await app.handle_text(question)
+    assert reply == "Entropy: a lesson in 3 steps, in the window." and app.panel == "lesson"
+    assert kinds(events, "opened") == [{"url": app.view.url}]
+    assert len(model.requests) == 1 and "tools" not in model.requests[0]
+    assert question in model.requests[0]["messages"][0]["content"]
+    assert kinds(events, "lesson")[0]["title"] == "Entropy"
+    await app._lesson_task
+
+
+async def test_a_referential_visual_request_keeps_the_previous_explanation(settings):
+    app, model, _, _ = lesson_app(settings, json.dumps(PLAN))
+    app.history = [{"role": "user", "content": "What is entropy?"},
+                   {"role": "assistant", "content": "Entropy counts the available arrangements."}]
+    await app.handle_text("Explain that visually in the window")
+    assert "Entropy counts the available arrangements." in model.requests[0]["messages"][0]["content"]
+    await app._lesson_task
+
+
+async def test_show_me_after_a_direct_lesson_uses_the_new_topic(settings):
+    app, model, _, _ = lesson_app(settings, "A lens bends light to a focus.", json.dumps(PLAN), json.dumps(PLAN))
+    await app.handle_text("explain how a lens works")
+    question = "Visualise entropy when a gas spreads out"
+    await app.handle_text(question)
+    await app._lesson_task
+    await app.handle_text("show me")
+    prompt = model.requests[-1]["messages"][0]["content"]
+    assert question in prompt and "explain how a lens works" not in prompt
+    await app._lesson_task
+
+
+@pytest.mark.parametrize("question", [
+    "Don't visualise this; explain entropy in words",
+    "Explain entropy without a diagram",
+    "No animation please, just explain the pendulum",
+    "What are the drawbacks of the Bohr model?",
+    "What is a simulation?",
+    "ප්‍රවෘත්ති වින්ඩෝ එකේ පෙන්නන්න",
+])
+async def test_negated_visual_requests_and_ordinary_questions_stay_in_conversation(settings, question):
+    app, model, _, events = lesson_app(settings, "Here is the explanation.")
+    assert await app.handle_text(question) == "Here is the explanation."
+    assert app.lesson is None and not kinds(events, "lesson") and not kinds(events, "opened")
+    assert len(model.requests) == 1
+
+
+async def test_a_visual_request_without_a_window_can_still_get_a_conversation_answer(settings):
+    app, model, _, events = lesson_app(settings, "Entropy counts the available arrangements.")
+    app.view = None
+    assert await app.handle_text("Explain entropy visually") == "Entropy counts the available arrangements."
+    assert app.lesson is None and len(model.requests) == 1 and not events
+
+
 def test_a_clear_request_to_visualise_is_a_lesson_whatever_the_model_thinks():
-    """4 Nov, Adhi: "sometimes he only answers in the conversation, not open the environment"."""
+    """4 Nov, Adhi: sometimes Jarvis only answers in conversation instead of opening the environment."""
     from jarvis.lesson_mode import wants_visual
     for text in ("visualise how a transistor amplifies a signal", "Can you animate a wave on a string?",
                  "simulate a projectile fired at 30 degrees", "explain entropy visually",
@@ -364,8 +433,9 @@ def test_a_clear_request_to_visualise_is_a_lesson_whatever_the_model_thinks():
 
 
 async def test_visualise_opens_the_lesson_without_asking_the_model_first(settings):
-    app, model, said, events = lesson_app(settings, json.dumps(PLAN))
+    app, model, _, _ = lesson_app(settings, json.dumps(PLAN))
     reply = await app.handle_text("visualise how entropy grows when a gas spreads out")
     assert reply == "Entropy: a lesson in 3 steps, in the window." and app.panel == "lesson"
-    assert len(model.requests) == 1                                   # the plan only: no chat answer, no tool call
+    assert len(model.requests) == 1
     assert "entropy grows when a gas spreads out" in model.requests[0]["messages"][0]["content"]
+    await app._lesson_task
