@@ -20,10 +20,16 @@ import sys
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
+
+from .runtime.context import TraceStep, TurnContext, TurnOutcome, TurnResult, TurnStage
+
+TRACE_SCHEMA = 1
+_CURRENT_TURN: ContextVar[Any] = ContextVar("jarvis_current_turn", default=None)
 
 
 class Telemetry:
@@ -46,6 +52,9 @@ class Telemetry:
     def log(self, event: str, **fields: Any) -> None:
         if self.path is None:
             return
+        current = _CURRENT_TURN.get()
+        if current is not None and "turn" not in fields:
+            fields = {"turn": current.id, **fields}
         record = {"t": round(time.time(), 3), "session": self.session_id, "event": event, **fields}
         line = json.dumps(record, ensure_ascii=False, default=str)
         with self._lock:
@@ -73,23 +82,152 @@ class Telemetry:
 
 
 class Turn:
-    """Marks the timeline of one request so the whole chain can be measured."""
+    """Timing plus a privacy-safe, structured lifecycle for one request."""
+
+    _NO_ARCHIVE = frozenset({
+        "cancelled", "empty", "unclear", "stt_error", "llm_error", "llm_unavailable",
+        "emotion_take", "confirm_answer", "failed", "unclassified",
+    })
+    _FAILED_KINDS = frozenset({"stt_error", "llm_error", "llm_unavailable", "failed"})
 
     def __init__(self, tel: Telemetry, fields: dict[str, Any]):
         self._tel = tel
         self._fields = fields
-        self.id = uuid.uuid4().hex[:8]
+        self.id = uuid.uuid4().hex
+        self.context = TurnContext(
+            id=self.id,
+            source=str(fields.get("source", "unknown")),
+            audio_seconds=float(fields["audio_s"]) if fields.get("audio_s") is not None else None,
+        )
+        self._started_at = time.time()
         self._t0 = time.perf_counter()
         self.marks: dict[str, float] = {}
+        self.steps: list[TraceStep] = []
+        self.result: TurnResult | None = None
+        self.trace: dict[str, Any] | None = None
+        self._lock = threading.RLock()
+        self._input_bound = False
+
+    @property
+    def finished(self) -> bool:
+        return self.result is not None
+
+    @property
+    def archiveable(self) -> bool:
+        return bool(self.result and self.result.archiveable)
+
+    @property
+    def learnable(self) -> bool:
+        return bool(self.result and self.result.learnable)
+
+    @contextmanager
+    def bind(self) -> Iterator["Turn"]:
+        """Attach ordinary telemetry events in this async context to this turn ID."""
+        token = _CURRENT_TURN.set(self)
+        try:
+            yield self
+        finally:
+            _CURRENT_TURN.reset(token)
+
+    def bind_input(self, *, source: str, chars: int, generation: int = 0,
+                   language: str = "") -> None:
+        """Record input metadata once, never the transcript itself."""
+        with self._lock:
+            self.context.source = source
+            self.context.input_chars = max(0, int(chars))
+            self.context.generation = int(generation)
+            self.context.language_at_start = language
+            if self._input_bound:
+                return
+            self._input_bound = True
+        self.step(TurnStage.RECEIVED, source=source, chars=max(0, int(chars)),
+                  generation=int(generation), language=language)
 
     def mark(self, name: str) -> float:
         ms = (time.perf_counter() - self._t0) * 1000
-        self.marks.setdefault(name, round(ms, 1))
+        with self._lock:
+            self.marks.setdefault(name, round(ms, 1))
         return ms
 
-    def finish(self, **fields: Any) -> None:
-        merged = {**self._fields, **fields}   # finish() values override start values
-        self._tel.log("turn", turn=self.id, marks=self.marks, **merged)
+    def step(self, stage: TurnStage | str, *, status: str = "completed", **safe_fields: Any) -> TraceStep:
+        """Add an ordered metadata-only stage and publish it for the future live UI."""
+        stage = stage if isinstance(stage, TurnStage) else TurnStage(stage)
+        elapsed = round((time.perf_counter() - self._t0) * 1000, 1)
+        with self._lock:
+            step = TraceStep(len(self.steps) + 1, stage, elapsed, status, dict(safe_fields))
+            self.steps.append(step)
+        self._tel.log("turn_stage", turn=self.id, schema=TRACE_SCHEMA, **step.as_dict())
+        return step
+
+    def finish(self, *, outcome: TurnOutcome | str | None = None,
+               archiveable: bool | None = None, learnable: bool | None = None,
+               **fields: Any) -> TurnResult:
+        """Write one terminal trace. Repeated calls return the original result."""
+        with self._lock:
+            if self.result is not None:
+                return self.result
+            merged = {**self._fields, **fields}   # finish() values override start values
+            kind = str(merged.get("kind", "unclassified"))
+            if outcome is None:
+                if kind == "cancelled" or merged.get("cancelled") is True:
+                    outcome = TurnOutcome.CANCELLED
+                elif kind in self._FAILED_KINDS:
+                    outcome = TurnOutcome.FAILED
+                else:
+                    outcome = TurnOutcome.COMPLETED
+            elif not isinstance(outcome, TurnOutcome):
+                outcome = TurnOutcome(outcome)
+            if archiveable is None:
+                archiveable = outcome is TurnOutcome.COMPLETED and kind not in self._NO_ARCHIVE
+            if learnable is None:
+                learnable = archiveable
+            error_type = merged.get("error_type")
+            self.result = TurnResult(outcome, kind, bool(archiveable), bool(learnable), error_type)
+            duration_ms = round((time.perf_counter() - self._t0) * 1000, 1)
+            safe_terminal = {k: merged[k] for k in (
+                "route", "language", "provider", "chars", "at", "reason", "heard", "how", "why",
+                "score", "answered", "label", "intent", "confidence", "failure_stage", "error_type",
+            ) if k in merged}
+            self.trace = {
+                "event": "turn_trace",
+                "schema": TRACE_SCHEMA,
+                "session": self._tel.session_id,
+                "turn": self.id,
+                "started_at": round(self._started_at, 3),
+                "duration_ms": duration_ms,
+                "source": self.context.source,
+                "generation": self.context.generation,
+                "language_at_start": self.context.language_at_start,
+                "audio_seconds": self.context.audio_seconds,
+                "input_chars": self.context.input_chars,
+                "outcome": outcome.value,
+                "kind": kind,
+                "archiveable": bool(archiveable),
+                "learnable": bool(learnable),
+                "marks": dict(self.marks),
+                "steps": [step.as_dict() for step in self.steps],
+                **safe_terminal,
+            }
+            trace = dict(self.trace)
+            marks = dict(self.marks)
+        self._tel.log("turn_trace", **{k: v for k, v in trace.items()
+                                       if k not in {"event", "session"}})
+        self._tel.log("turn", turn=self.id, marks=marks, trace_version=TRACE_SCHEMA,
+                      outcome=outcome.value, archiveable=bool(archiveable), learnable=bool(learnable), **merged)
+        return self.result
+
+    def cancel(self, stage: str, *, kind: str = "cancelled", **fields: Any) -> TurnResult:
+        return self.finish(outcome=TurnOutcome.CANCELLED, kind=kind, archiveable=False, learnable=False,
+                           at=stage, **fields)
+
+    def fail(self, stage: str, error: BaseException | str | None = None,
+             *, kind: str = "failed", **fields: Any) -> TurnResult:
+        error_type = type(error).__name__ if isinstance(error, BaseException) else (str(error) if error else None)
+        return self.finish(outcome=TurnOutcome.FAILED, kind=kind, archiveable=False, learnable=False,
+                           failure_stage=stage, error_type=error_type, **fields)
+
+    def ensure_finished(self, *, kind: str = "unclassified", **fields: Any) -> TurnResult:
+        return self.result or self.finish(kind=kind, **fields)
 
 
 def percentile(values: list[float], q: float) -> float:
@@ -120,13 +258,13 @@ def summarize(path: Path) -> dict[str, dict[str, float]]:
 def turn_rows(path: Path) -> list[dict[str, Any]]:
     """One row per request, with the details that explain its timing.
 
-    Events don't carry a turn id, but each request's events are logged before
-    its own "turn" line, so the events since the previous turn belong to it.
-    The start-up greeting is spoken outside any turn, so its voice events are
-    skipped. (A barge-in can interleave two turns; their rows may then mix.)
+    New logs group bound events by explicit turn ID. Unbound events and older
+    logs retain the positional fallback, so existing evaluation files continue
+    to work while executor-thread instrumentation is migrated incrementally.
     """
     rows: list[dict[str, Any]] = []
     pending: list[dict[str, Any]] = []
+    pending_by_turn: dict[str, list[dict[str, Any]]] = {}
     after_greeting = False
     for line in path.read_text(encoding="utf-8").splitlines():
         rec = json.loads(line)
@@ -135,9 +273,15 @@ def turn_rows(path: Path) -> list[dict[str, Any]]:
             continue
         after_greeting = event == "greeting"
         if event != "turn":
-            pending.append(rec)
+            turn_id = rec.get("turn")
+            if turn_id:
+                pending_by_turn.setdefault(str(turn_id), []).append(rec)
+            else:
+                pending.append(rec)
             continue
-        stt, llm, tts = (_first(pending, name) for name in ("stt", "llm_first_token", "tts"))
+        turn_id = str(rec.get("turn", ""))
+        events = [*pending, *pending_by_turn.pop(turn_id, [])]
+        stt, llm, tts = (_first(events, name) for name in ("stt", "llm_first_token", "tts"))
         marks = rec.get("marks", {})
         rows.append({
             "source": rec.get("source", ""), "kind": rec.get("kind", ""), "audio_s": rec.get("audio_s"),
@@ -146,7 +290,7 @@ def turn_rows(path: Path) -> list[dict[str, Any]]:
             "logprob": stt.get("logprob"), "compression": stt.get("compression"),
             "unclear": stt.get("unclear"), "stt_chars": stt.get("chars"),
             "llm_ms": llm.get("ms"), "provider": llm.get("provider"),
-            "route": rec.get("route") or _first(pending, "route").get("route"),
+            "route": rec.get("route") or _first(events, "route").get("route"),
             "thinking_ms": _thinking_ms(llm), "thinking_chars": llm.get("thinking_chars"),
             "voice_ms": tts.get("ms"), "voice_chars": tts.get("chars"),
             "filler": marks.get("filler"), "first_audio": marks.get("first_audio"),
