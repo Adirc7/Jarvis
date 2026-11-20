@@ -1924,6 +1924,10 @@ window server: every number matches SymPy, every button reaches Jarvis.
   allowed folders, never secrets, the text as data. clap_launcher.py: a
   windowless listener started at sign-in; three claps start Jarvis.
   Details: docs/PC_ACTIONS.md.
+  **Safety update, 21 Nov:** the positive voice, ordinary typing and thumbs-up
+  paths are superseded. Only the native confirmation window's **Yes, do it**
+  button may approve a risky action. Those other channels can still cancel;
+  the gate rejects missing or untrusted approval provenance.
 - 4 Nov, 02:50: Started by three claps, Jarvis downloaded the emotion model
   again: the launcher had been started from a console with
   `set HF_HOME=D:\hf-cache`, so Jarvis looked for models there. Now

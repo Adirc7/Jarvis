@@ -112,12 +112,24 @@ class FakeRun:
         return Proc()
 
 
+class ClickConfirm:
+    """A test stand-in for a deliberate click in the native confirmation box."""
+
+    def __init__(self, answer=True, on_call=None):
+        self.answer = answer
+        self.on_call = on_call
+        self.last_how = None
+
+    def __call__(self, tool, args, words):
+        if self.on_call is not None:
+            self.on_call(tool, args, words)
+        self.last_how = "click" if self.answer else None
+        return self.answer
+
+
 def tools(tmp_path, run=None, confirm=True, **kwargs):
     asked, boards = [], []
-
-    def click(tool, args, words):
-        asked.append(words)
-        return confirm
+    click = ClickConfirm(confirm, lambda tool, args, words: asked.append(words))
     t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=click, show_board=lambda b: boards.append(b) or True,
                     popen=run or FakeRun(), **kwargs)
     return t, asked, boards
@@ -170,7 +182,7 @@ def test_errors_and_a_run_that_never_ends(tmp_path, monkeypatch):
 @pytest.mark.skipif(shutil.which("octave-cli") is None, reason="GNU Octave isn't installed here")
 def test_real_octave_solves_and_plots(tmp_path):
     engine = find_engine("octave")
-    t = MatlabTools(tmp_path, engine, confirm=lambda *a: True, show_board=lambda b: True, timeout_s=90)
+    t = MatlabTools(tmp_path, engine, confirm=ClickConfirm(), show_board=lambda b: True, timeout_s=90)
     out = t.call("run_matlab", json.dumps({"title": "ODE", "code": ODE}))
     assert out.status == "claimed", out.result.data["for_model"]
     assert "y(20) = -0.0020" in out.result.data["for_model"] and out.result.data["figures"] == ["figure1.png"]
@@ -182,7 +194,7 @@ async def test_ask_for_matlab_and_jarvis_runs_it_and_explains(settings, tmp_path
     said = []
     model = TwoStep("run_matlab", json.dumps({"title": "Damped oscillator", "code": ODE}),
                     ["It settles to almost zero by t equals 20."])
-    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=lambda *a: True, popen=run)
+    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=ClickConfirm(), popen=run)
     app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("groq", "m", model)]),
               out=lambda *a, **k: said.append(" ".join(map(str, a))), matlab=t)
     shown = []
@@ -227,7 +239,7 @@ def test_the_window_serves_jarvis_figures_only(tmp_path):
 def test_asked_for_matlab_by_name_only_run_matlab_is_offered(settings, tmp_path):
     from test_knowledge import make_info
     info, _ = make_info(tmp_path)
-    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=lambda *a: True, popen=FakeRun())
+    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=ClickConfirm(), popen=FakeRun())
     app = App(settings, Telemetry.disabled(), out=lambda *a, **k: None, info=info, matlab=t)
     from types import SimpleNamespace as NS
     app.view = NS(publish=lambda *a, **k: None, viewers=1, url="http://127.0.0.1:1/")
@@ -259,7 +271,7 @@ async def test_a_refused_board_still_gets_an_answer_in_words(settings, tmp_path)
 async def test_asked_to_do_it_in_matlab_the_model_must_run_it(settings, tmp_path, question):
     """1 Nov: "One moment, sir.", then "Done, I've plotted it" with nothing run, then the code read aloud."""
     model = TwoStep("run_matlab", json.dumps({"title": "ODE", "code": ODE}), ["It decays to zero."])
-    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=lambda *a: True, popen=FakeRun())
+    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=ClickConfirm(), popen=FakeRun())
     app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("groq", "m", model)]),
               out=lambda *a, **k: None, matlab=t)
     from types import SimpleNamespace as NS
@@ -284,7 +296,7 @@ async def test_a_visual_followup_to_matlab_still_runs_matlab(settings, tmp_path,
 
     model = TwoStep("run_matlab", json.dumps({"title": "ODE", "code": ODE}), ["It decays to zero."])
     run = FakeRun()
-    tool = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=lambda *a: True, popen=run)
+    tool = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=ClickConfirm(), popen=run)
     app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("groq", "m", model)]),
               out=lambda *a, **k: None, matlab=tool)
     app.view = NS(publish=lambda *a, **k: None, viewers=1, url="http://127.0.0.1:1/")
@@ -324,7 +336,7 @@ async def test_an_error_gets_one_repair_and_another_click(settings, tmp_path):
 
     clicks = []
     t = MatlabTools(tmp_path / "Jarvis", OCTAVE, popen=Runs(),
-                    confirm=lambda tool, args, words: clicks.append(args["code"]) or True)
+                    confirm=ClickConfirm(on_call=lambda tool, args, words: clicks.append(args["code"])))
 
     class Model:
         def __init__(self):
@@ -383,7 +395,7 @@ async def test_jarvis_explains_the_plot_from_its_measured_data_not_the_code(sett
                 "JARVIS_DATA:   curve 1 (400 points): x from 0 to 10; y starts at 1 and ends at 0.05329\n"
                 "JARVIS_DATA:     3 peaks; the first (x, y): (3.16, 0.453) (6.34, 0.205) (9.5, 0.0929)\n")
     boards = []
-    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=lambda *a: True, popen=FakeRun(out=measured),
+    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, confirm=ClickConfirm(), popen=FakeRun(out=measured),
                     show_board=lambda b: boards.append(b) or True)
     model = TwoStep("run_matlab", json.dumps({"title": "ODE", "code": ODE}), ["It's a damped spring..."])
     app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("groq", "m", model)]),
@@ -531,7 +543,7 @@ def test_an_installed_octave_package_is_loaded_and_installing_one_is_refused(tmp
     assert "pkg install -forge statistics" in out.result.data["for_model"]
 
     matlab = MatlabTools(tmp_path / "J2", Engine("matlab", Path("matlab.exe"), "MATLAB R2025b"),
-                         confirm=lambda *a: True, show_board=lambda b: True, popen=FakeRun())
+                         confirm=ClickConfirm(), show_board=lambda b: True, popen=FakeRun())
     matlab.call("run_matlab", json.dumps({"title": "t", "code": "pkg load statistics\nx = 1;"}))
     ran = next((tmp_path / "J2" / "matlab").glob("run-*")) / "jarvis_code.m"
     assert ran.read_text() == "% (pkg load statistics: Octave only)\nx = 1;"          # MATLAB has no pkg

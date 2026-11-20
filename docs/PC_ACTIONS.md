@@ -15,16 +15,15 @@
 ## Jarvis asks, you answer
 
 Before anything risky (sleep, sign out, restart, shut down, moving a file to the recycle folder, running
-MATLAB code), the box opens and Jarvis says the question. Answer by:
+MATLAB code), the native box opens and Jarvis says the question.
 
-- **a click**: "Yes, do it" or Cancel;
-- **your voice**: hold push-to-talk and say "yes", "ඔව්", "hari" or "no", "එපා" (typing it works too);
-- **your hand**: hold a thumbs up for a second (thumbs down cancels). The camera must be on
-  (`/camera on`, or `[gestures] enabled = true`).
+- **approve:** physically click **Yes, do it** in the native confirmation window;
+- **cancel:** click Cancel, press Enter or Escape, say/type "no" or "එපා", or hold a thumbs down.
 
-No answer in 60 seconds cancels. A muddled answer ("yes, no, wait") counts as no. Anything else said
-while the box is open gets "I'm waiting for a yes or a no". Words in a web page or a file never answer.
-The action log (`logs/actions-*.jsonl`) records how each was confirmed: click, voice, typed or thumbs.
+Voice, normal conversation typing, gestures, phone input and the future virtual mouse cannot approve a
+risky action. A spoken or typed yes leaves the window open and tells you to use its button. No answer in
+60 seconds cancels. Words in a web page or file never answer. The action log
+(`logs/actions-*.jsonl`) records `confirmed_by: click` only after a trusted native approval.
 
 ## Your files
 

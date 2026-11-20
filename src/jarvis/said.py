@@ -69,13 +69,16 @@ LINES: dict[str, dict[str, str]] = {
     "closed_lesson": {"en": "Closed the lesson.", "si": "පාඩම වැහුවා.", "ta": "பாடத்தை மூடினேன்."},
     "closed_board": {"en": "Closed the board.", "si": "බෝඩ් එක වැහුවා.", "ta": "பலகையை மூடினேன்."},
     "closed_it": {"en": "Closed it.", "si": "වැහුවා.", "ta": "மூடினேன்."},
-    # The confirm box (tools/confirm.py): Jarvis asks out loud too, and you answer by voice, typing or a thumbs up.
-    "confirm_ask": {"en": "Shall I {what}? Say yes or no, or click.",
-                    "si": "මේක කරන්නද: {what}? ඔව් හරි එපා හරි කියන්න, නැත්නම් ක්ලික් කරන්න.",
-                    "ta": "இதைச் செய்யவா: {what}? ஆம் அல்லது வேண்டாம் என்று சொல்லுங்கள், அல்லது கிளிக் செய்யுங்கள்."},
-    "confirm_yes_no": {"en": "I'm waiting for a yes or a no: {what}.",
-                       "si": "මම බලාගෙන ඉන්නේ ඔව් ද එපා ද කියලා: {what}.",
-                       "ta": "ஆம் அல்லது வேண்டாம் என்பதற்காகக் காத்திருக்கிறேன்: {what}."},
+    # The confirm box (tools/confirm.py): only its native button approves; other inputs may cancel.
+    "confirm_ask": {"en": "Shall I {what}? Click Yes in the confirmation window, or say no to cancel.",
+                    "si": "මේක කරන්නද: {what}? අනුමත කිරීමට තහවුරු කිරීමේ කවුළුවේ Yes ක්ලික් කරන්න; අවලංගු කිරීමට එපා කියන්න.",
+                    "ta": "இதைச் செய்யவா: {what}? ஒப்புதலுக்கு உறுதிப்படுத்தல் சாளரத்தில் Yes என்பதைக் கிளிக் செய்யுங்கள்; ரத்து செய்ய வேண்டாம் என்று சொல்லுங்கள்."},
+    "confirm_yes_no": {"en": "I'm waiting for the confirmation window: {what}. Click Yes, or say no to cancel.",
+                       "si": "තහවුරු කිරීමේ කවුළුවෙන් පිළිතුරක් බලාගෙන ඉන්නවා: {what}. Yes ක්ලික් කරන්න, නැත්නම් අවලංගු කිරීමට එපා කියන්න.",
+                       "ta": "உறுதிப்படுத்தல் சாளரத்திற்காகக் காத்திருக்கிறேன்: {what}. Yes என்பதைக் கிளிக் செய்யுங்கள், அல்லது ரத்து செய்ய வேண்டாம் என்று சொல்லுங்கள்."},
+    "confirm_click_required": {"en": "Use the confirmation window's Yes button to approve. You can say no to cancel.",
+                               "si": "අනුමත කිරීමට තහවුරු කිරීමේ කවුළුවේ Yes බොත්තම භාවිතා කරන්න. අවලංගු කිරීමට එපා කියන්න පුළුවන්.",
+                               "ta": "ஒப்புதலுக்கு உறுதிப்படுத்தல் சாளரத்தின் Yes பொத்தானைப் பயன்படுத்துங்கள். ரத்து செய்ய வேண்டாம் என்று சொல்லலாம்."},
     # The 3D explorer (explore_mode.py). {title} is the model's name, as the window shows it.
     "explore_closed": {"en": "Closed the 3D view.", "si": "ත්‍රීඩී මොඩල් එක වැහුවා.", "ta": "3D காட்சியை மூடினேன்."},
     "explore_assemble": {"en": "Putting it back together.", "si": "ආයෙත් එකතු කරනවා.",

@@ -1,17 +1,17 @@
-"""The confirm box, and the other ways to answer it (ROADMAP Phase 2, piece 8).
+"""The native confirmation box (ROADMAP Phase 2, piece 8).
 
 A small always-on-top window (tkinter, built into Python) shows exactly what will happen, in words
 written by the tool's code from the checked arguments, never by the model. Jarvis also says the
-question. It is answered by:
+question. A risky action is approved only by clicking the native window's
+``Yes, do it`` button. Other inputs are deliberately cancellation-only:
 
-    a click             "Yes, do it" or Cancel (Enter and Escape cancel; Cancel has the focus)
-    your voice          "yes" / "ඔව්" / "ஆம்" or "no" / "එපා", said with push-to-talk or typed on this PC
-                        (4 Nov, Adhi: "ask me, and do it when I confirm"; app.py)
-    your hand           a thumbs up held for a second confirms, a thumbs down cancels (the camera must be
-                        on; perception/gestures.py)
+    native click        "Yes, do it" approves; Cancel refuses
+    keyboard            Enter and Escape cancel; Cancel has the focus
+    voice or typing     a clear no cancels; yes leaves the box waiting for a trusted click
+    hand gesture        thumbs down cancels; thumbs up never approves
 
-Not from the phone (the gate asks for a click there), and not from words in a web page or a file: only
-these answers, while the box is open. No answer within 60 seconds counts as cancelled.
+Not from the phone, virtual mouse, injected events, or words in a web page or
+file. No answer within 60 seconds counts as cancelled.
 """
 
 from __future__ import annotations
@@ -46,18 +46,19 @@ def yes_or_no(text: str) -> bool | None:
 
 
 class Asker:
-    """Callable like the gate's Confirm: (tool, args, words) -> True only when you said yes in one of the ways."""
+    """Callable like the gate's Confirm; only the native approval button returns True."""
 
     def __init__(self, show: Callable[[str, float, dict], bool] | None = None):
         self.show = show or _show
         self.on_ask: Callable[[str], None] | None = None     # the app says the question out loud
         self.on_done: Callable[[], None] | None = None
-        self.last_how = "click"
+        self.last_how: str | None = None
         self._pending: dict | None = None
 
     def __call__(self, tool: Any, args: dict, words: str, timeout_s: float = 60.0) -> bool:
         with _one_at_a_time:
             state: dict[str, Any] = {"answer": None, "how": None, "words": words}
+            self.last_how = None
             self._pending = state
             if self.on_ask is not None:
                 try:
@@ -76,9 +77,11 @@ class Asker:
                         pass
             if state["answer"] is not None:
                 self.last_how = state["how"]
-                return bool(state["answer"])
-            self.last_how = "click"
-            return clicked
+                return False                         # external inputs are cancellation-only
+            if clicked:
+                self.last_how = "click"
+                return True
+            return False
 
     @property
     def waiting(self) -> str | None:
@@ -87,11 +90,13 @@ class Asker:
         return None if pending is None or pending["answer"] is not None else pending["words"]
 
     def answer(self, yes: bool, how: str) -> bool:
-        """A spoken or typed yes/no, or a thumbs up/down. False when nothing is being asked."""
+        """Cancel from an external channel; positive external answers never approve."""
         pending = self._pending
         if pending is None or pending["answer"] is not None:
             return False
-        pending["how"], pending["answer"] = how, yes
+        if yes:
+            return False
+        pending["how"], pending["answer"] = how, False
         return True
 
 
@@ -114,7 +119,7 @@ def _show(words: str, timeout_s: float, state: dict) -> bool:
     tk.Label(frame, text="Jarvis wants to:", font=("Segoe UI", 10)).pack(anchor="w")
     tk.Label(frame, text=words, font=("Segoe UI", 12, "bold"), wraplength=440,
              justify="left").pack(anchor="w", pady=(4, 10))
-    tk.Label(frame, text="Click, or say yes / ඔව් (or no), or hold a thumbs up.", font=("Segoe UI", 9),
+    tk.Label(frame, text="Click Yes to approve. Voice, typing and gestures can only cancel.", font=("Segoe UI", 9),
              fg="gray").pack(anchor="w")
     left = tk.Label(frame, text="", font=("Segoe UI", 9), fg="gray")
     left.pack(anchor="w")
@@ -136,7 +141,7 @@ def _show(words: str, timeout_s: float, state: dict) -> bool:
     deadline = {"ticks": int(timeout_s * 10)}
 
     def tick() -> None:
-        if state.get("answer") is not None or deadline["ticks"] <= 0:   # answered by voice or hand, or too late
+        if state.get("answer") is not None or deadline["ticks"] <= 0:   # cancelled externally, or too late
             root.destroy()
             return
         if deadline["ticks"] % 10 == 0:

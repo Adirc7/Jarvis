@@ -39,11 +39,13 @@ def world(tmp_path):
     allowed.mkdir()
     fake = Fake()
     asked = []
-    answer = {"click": True}
+    answer = {"click": True, "how": "click"}
 
     def confirm(tool, args, words):
         asked.append(words)
+        confirm.last_how = answer["how"]
         return answer["click"]
+    confirm.last_how = None
 
     registry = Registry([
         fake.tool("open_app", Tier.JUST_DO, {"type": "object", "properties": {
@@ -142,7 +144,7 @@ def test_do_and_log_asks_when_the_turn_holds_outside_text_or_comes_from_the_phon
     assert len(asked) == 2 and len(fake.ran) == 1
 
 
-def test_ask_first_runs_only_after_a_click(world):
+def test_ask_first_runs_only_after_a_trusted_click(world):
     gate, fake, asked, answer, allowed, *_ = world
     target = {"path": str(allowed / "old.txt")}
     answer["click"] = False
@@ -150,6 +152,34 @@ def test_ask_first_runs_only_after_a_click(world):
     answer["click"] = True
     assert gate.call("delete_file", target).acted and fake.ran[-1][0] == "delete_file"
     assert asked == ["Move old.txt to Jarvis's recycle folder"] * 2       # the code's words, not the model's
+
+
+@pytest.mark.parametrize("source", ["voice", "typed", "thumbs up", "virtual_mouse", None])
+def test_untrusted_or_unknown_approval_sources_fail_closed(world, source):
+    gate, fake, _, answer, allowed, logs, _ = world
+    answer.update(click=True, how=source)
+    out = gate.call("delete_file", {"path": str(allowed / "old.txt")})
+    entry = log_lines(logs)[-1]
+    assert out.status == "cancelled" and fake.ran == []
+    assert entry["confirmation_source"] == source
+    assert entry["rejected_confirmation"] is True
+
+
+def test_missing_confirmation_provenance_never_defaults_to_click(world):
+    gate, fake, _, _, allowed, logs, _ = world
+    gate.confirm = lambda tool, args, words: True
+    out = gate.call("delete_file", {"path": str(allowed / "old.txt")})
+    assert out.status == "cancelled" and fake.ran == []
+    assert log_lines(logs)[-1]["confirmation_source"] is None
+
+
+def test_untrusted_text_cannot_use_an_untrusted_approval_source_for_do_and_log(world):
+    gate, fake, _, answer, allowed, logs, _ = world
+    answer.update(click=True, how="virtual_mouse")
+    note = {"path": str(allowed / "a.txt"), "text": "from untrusted content"}
+    out = gate.call("create_note", note, untrusted=True)
+    assert out.status == "cancelled" and fake.ran == []
+    assert log_lines(logs)[-1]["rejected_confirmation"] is True
 
 
 def test_without_a_confirm_box_ask_first_never_runs(world):

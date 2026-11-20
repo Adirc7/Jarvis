@@ -27,8 +27,10 @@ from typing import Any
 
 from .registry import Args, Registry, Result, Tier, Tool
 
-# confirm(tool, args, what_it_will_do) -> True only when Adhi clicked the action button
+# confirm(tool, args, what_it_will_do) -> True only when Adhi clicked the action button.
+# The gate also verifies the callback's provenance instead of trusting the bool alone.
 Confirm = Callable[[Tool, Args, str], bool]
+TRUSTED_CONFIRMATION_METHODS = frozenset({"click"})
 
 
 # ---- arguments -------------------------------------------------------------------
@@ -183,10 +185,15 @@ class Gate:
         confirmed_by = None
         if ask:
             words = tool.what_it_will_do(args)
-            if self.confirm is None or not self.confirm(tool, args, words):
-                self.log.write(tool=name, args=args, tier=tool.tier.value, decision="cancelled", asked=words)
+            approved = self.confirm is not None and self.confirm(tool, args, words)
+            confirmation_source = getattr(self.confirm, "last_how", None) if self.confirm is not None else None
+            if not approved or confirmation_source not in TRUSTED_CONFIRMATION_METHODS:
+                self.log.write(tool=name, args=args, tier=tool.tier.value, decision="cancelled", asked=words,
+                               confirmation_source=confirmation_source,
+                               rejected_confirmation=bool(approved and
+                                                          confirmation_source not in TRUSTED_CONFIRMATION_METHODS))
                 return Outcome("cancelled", "Okay, I didn't do it.", name)
-            confirmed_by = getattr(self.confirm, "last_how", None) or "click"    # or voice, or a thumbs up
+            confirmed_by = confirmation_source
         if self.stopped():
             self.log.write(tool=name, args=args, tier=tool.tier.value, decision="stopped")
             return Outcome("cancelled", "Stopped.", name)
