@@ -63,6 +63,7 @@ from .problem_mode import HAS_NUMBER, NOT_HERE, SOLVE_NOTE, SOLVE_SPEC, SOLVE_WO
 from .memory import Memory, detect_fact, detect_name, detect_preference
 from .memory.archive import ConversationArchive, personal_recall
 from .persona import Persona
+from .runtime.context import TurnStage
 from .said import said, unavailable
 from .state import CancelToken, Mode, SharedState
 from .telemetry import Telemetry, Turn
@@ -771,12 +772,30 @@ class App(LessonMode, ExploreMode, ProblemMode):
             return answered
         token = token or self.state.token()           # taken now: a stop from here on cancels it
         turn = turn or self.telemetry.turn(source=source)
-        async with self._turn_lock:
-            self._show("you", text=text, source=source)
-            reply = await self._handle_text(text, source, turn, token)
-            if reply and not token.cancelled:
-                self._after_reply(text, reply)
-            return reply
+        turn.bind_input(source=source, chars=len(text), generation=token.generation,
+                        language=self.lang.current.code)
+        with turn.bind():
+            try:
+                async with self._turn_lock:
+                    self._show("you", text=text, source=source)
+                    reply = await self._handle_text(text, source, turn, token)
+                    if not turn.finished:
+                        if token.cancelled:
+                            turn.cancel("after_answer")
+                        else:
+                            turn.finish(kind="built_in", language=self.lang.current.code,
+                                        chars=len(reply or ""))
+                    if reply and not token.cancelled and turn.archiveable:
+                        self._after_reply(text, reply)
+                    return reply
+            except asyncio.CancelledError:
+                turn.cancel("task_cancelled")
+                raise
+            except Exception as exc:
+                turn.fail("handle_text", exc)
+                raise
+            finally:
+                turn.ensure_finished(kind="unclassified", archiveable=False, learnable=False)
 
     async def _take_heard(self, hearing):
         """The emotion model's guess, if it's ready soon after Whisper (it never holds up a reply).
@@ -897,7 +916,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         """A turn stopped by the kill switch or a new push-to-talk: nothing more happens."""
         if self.state.mode not in (Mode.PAUSED, Mode.LISTENING):
             self.state.mode = Mode.IDLE
-        turn.finish(kind="cancelled", at=where)
+        turn.cancel(where)
 
     async def _handle_text(self, text: str, source: str, turn: Turn, token: CancelToken) -> str:
         if self._quit.is_set():
@@ -1048,6 +1067,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
             messages[0]["content"] += "\n\n" + OFFER_NOTE
         self.telemetry.log("route", route=decision.route, reason=decision.reason, intent=decision.intent,
                            tools=bool(extra), groups=sorted(groups))
+        turn.step(TurnStage.ROUTED, route=decision.route, reason_code=decision.reason,
+                  intent=decision.intent, confidence=decision.confidence, tool_groups=sorted(groups))
         self.state.mode = Mode.THINKING
         calls: list[ToolCall] = []
 
@@ -1063,11 +1084,14 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 words_only(self._standin_race(self.llm.stream_text(messages, token=token, route=model_route,
                                                                    lang=lang.code, **extra), text)),
                 lang, token, turn)
+            turn.step(TurnStage.MODEL, provider=self.llm.last_provider or "unknown", route=model_route)
         except StandInInstead as instead:            # a weak connection: nothing after [standin] after_s
             self.model_failed = True
             return await self._standin_reply(instead.reply, "slow", text, lang, token, turn, decision.route)
         except LLMUnavailable as exc:
             self.model_failed = True
+            turn.step(TurnStage.MODEL, status="failed", provider=self.llm.last_provider or "none",
+                      route=model_route, error_type=type(exc).__name__)
             self._bypass_personalization("The answering model was unavailable; a fallback supplied the reply.")
             if self.archive is not None and personal_recall(text):
                 try:
@@ -1086,8 +1110,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 return await self._standin_reply(backup, why, text, lang, token, turn, decision.route)
             line = unavailable(exc, lang.code)
             await self.sink.say(line, lang, token)
-            turn.finish(kind="llm_unavailable", failures=exc.failures, route=decision.route, why=exc.why,
-                        back_in_s=round(exc.back_in) if exc.back_in else None)
+            turn.fail("model_unavailable", exc, kind="llm_unavailable", route=decision.route, why=exc.why)
             return line
         except Exception as exc:             # the provider dropped after the reply had started
             self._bypass_personalization("The model reply failed; the current message is a built-in error response.")
@@ -1096,7 +1119,9 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self.out(f"\n[the reply broke off: {type(exc).__name__}]")
             line = said("reply_broke_off", lang.code)
             await self.sink.say(line, lang, token)
-            turn.finish(kind="llm_error", route=decision.route)
+            turn.step(TurnStage.MODEL, status="failed", provider=self.llm.last_provider or "unknown",
+                      route=model_route, error_type=type(exc).__name__)
+            turn.fail("model_stream", exc, kind="llm_error", route=decision.route)
             return line
         finally:
             if self.state.mode in (Mode.THINKING, Mode.SPEAKING):
@@ -1115,6 +1140,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self._standin_executor.submit(self.standin.add, text, reply, route=decision.route, lang=lang.code,
                                           provider=self.llm.last_provider or "",
                                           session=str(getattr(self.telemetry, "session_id", "") or ""))
+        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(reply))
         turn.finish(kind="chat", provider=self.llm.last_provider, route=decision.route, language=lang.code,
                     chars=len(reply), cancelled=token.cancelled, **_script_slips(reply))
         return reply
@@ -1203,9 +1229,13 @@ class App(LessonMode, ExploreMode, ProblemMode):
             if self.state.mode in (Mode.THINKING, Mode.SPEAKING):
                 self.state.mode = Mode.IDLE
         text = f"{lead} {spoken or reply.text}"
-        if not token.cancelled:
-            self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text}]
+        if token.cancelled:
+            turn.cancel("standin_output", kind="standin")
+            return text
+        self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text}]
         self.telemetry.log("standin_answer", how=reply.how, why=why, score=round(reply.score, 3))
+        turn.step(TurnStage.MODEL, status="fallback", provider="standin", route=route, fallback=reply.how)
+        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(text))
         turn.finish(kind="standin", how=reply.how, why=why, score=round(reply.score, 3), route=route,
                     language=lang.code)
         return text
@@ -1449,6 +1479,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 outcome = await loop.run_in_executor(None, lambda c=call: self.info.call(c.name, c.arguments))
                 self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
                                    reasons=outcome.reasons[:3], arguments=call.arguments[:200])
+                turn.step(TurnStage.TOOL, status=outcome.status, name=call.name)
                 data = outcome.result.data if outcome.result is not None else {}
                 if outcome.acted and data.get("for_model"):
                     fetched.append((data.get("kind", "research"), data["for_model"]))
@@ -1483,6 +1514,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                     if fixed is None or token.cancelled:
                         break
                     arguments = fixed
+                turn.step(TurnStage.TOOL, status=outcome.status, name=call.name)
                 self._matlab_at = time.monotonic()
                 if data.get("for_model") and outcome.status != "cancelled":
                     fetched.append(("matlab", data["for_model"]))   # ran, failed or refused: the model explains
@@ -1496,24 +1528,29 @@ class App(LessonMode, ExploreMode, ProblemMode):
                     None, lambda c=call, u=untrusted: self.desk.call(c.name, c.arguments, untrusted=u))
                 self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
                                    reasons=outcome.reasons[:3], arguments=call.arguments[:200])
+                turn.step(TurnStage.TOOL, status=outcome.status, name=call.name)
                 result = ToolSaid(f"desk_{call.name}_{outcome.status}", words_for(outcome, lang.code))
                 self._show("action", tool=call.name, status=outcome.status, text=outcome.text)
             elif call.name == "go_back" and self.panel:     # "go back" with the map open: close the map
                 self._show("panel", action="close")
+                turn.step(TurnStage.TOOL, name="go_back")
                 result, self.panel = ToolSaid("panel_close", said("closed_it", lang.code)), ""
             elif self.web is not None:
                 result = await loop.run_in_executor(None, self.web.call, call.name, call.arguments, lang.code,
                                                     self.persona.address)
                 self.telemetry.log("model_tool", name=call.name, ok=result is not None,
                                    arguments=call.arguments[:200])
+                turn.step(TurnStage.TOOL, status="completed" if result is not None else "failed", name=call.name)
             else:
                 result = None
             done = result or done
         if problem_call is not None and not token.cancelled:
             self.telemetry.log("model_tool", name="solve_problem", ok=True, arguments=problem_call.arguments[:200])
+            turn.step(TurnStage.TOOL, name="solve_problem")
             return await self._problem_from_tool(problem_call.arguments, text, turn, token)
         if lesson_call is not None and not token.cancelled:
             self.telemetry.log("model_tool", name="show_lesson", ok=True, arguments=lesson_call.arguments[:200])
+            turn.step(TurnStage.TOOL, name="show_lesson")
             return await self._lesson_from_tool(lesson_call.arguments, text, turn, token)
         if fetched and not token.cancelled:
             if all(kind == "matlab" for kind, _ in fetched):
@@ -1650,29 +1687,35 @@ class App(LessonMode, ExploreMode, ProblemMode):
             avoid = self.llm.last_provider if lang.code != "si" else None
             reply = await self.sink.stream(self.llm.stream_text(messages, token=token, route=route, lang=lang.code,
                                                                 avoid=avoid), lang, token, turn)
+            turn.step(TurnStage.MODEL, provider=self.llm.last_provider or "unknown", route=route)
         except LLMUnavailable as exc:
             self.model_failed = True
+            turn.step(TurnStage.MODEL, status="failed", provider=self.llm.last_provider or "none",
+                      route=route, error_type=type(exc).__name__)
             self._bypass_personalization("The follow-up model was unavailable; the current message is a built-in fallback.")
             line = unavailable(exc, lang.code)
             await self.sink.say(line, lang, token)
-            turn.finish(kind="llm_unavailable", failures=exc.failures, route=route, why=exc.why)
+            turn.fail("knowledge_model_unavailable", exc, kind="llm_unavailable", route=route, why=exc.why)
             return line
         finally:
             if self.state.mode in (Mode.THINKING, Mode.SPEAKING):
                 self.state.mode = Mode.IDLE
-        if not token.cancelled:
-            self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
-            if self.memory.enabled and self.settings.get("memory.keep_conversation", True):
-                self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
-                self.memory.save()
-            # Wikipedia and checked maths stay true: the stand-in may learn them (3 Nov: "explain entropy"
-            # went through Wikipedia and wasn't kept). News, weather and the rest change: never.
-            if self.standin is not None and self.standin.save and kinds and set(kinds) <= {"research", "maths"}:
-                self._standin_executor.submit(self.standin.add, text, reply, route=route, lang=lang.code,
-                                              provider=self.llm.last_provider or "",
-                                              session=str(getattr(self.telemetry, "session_id", "") or ""))
+        if token.cancelled:
+            turn.cancel("knowledge_output", kind="knowledge")
+            return reply
+        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+        if self.memory.enabled and self.settings.get("memory.keep_conversation", True):
+            self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
+            self.memory.save()
+        # Wikipedia and checked maths stay true: the stand-in may learn them (3 Nov: "explain entropy"
+        # went through Wikipedia and wasn't kept). News, weather and the rest change: never.
+        if self.standin is not None and self.standin.save and kinds and set(kinds) <= {"research", "maths"}:
+            self._standin_executor.submit(self.standin.add, text, reply, route=route, lang=lang.code,
+                                          provider=self.llm.last_provider or "",
+                                          session=str(getattr(self.telemetry, "session_id", "") or ""))
+        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(reply))
         turn.finish(kind="knowledge", kinds=kinds, provider=self.llm.last_provider, route=route,
-                    language=lang.code, chars=len(reply), cancelled=token.cancelled, **_script_slips(reply))
+                    language=lang.code, chars=len(reply), cancelled=False, **_script_slips(reply))
         return reply
 
     def _timer_rang(self, label: str) -> None:
@@ -1694,15 +1737,19 @@ class App(LessonMode, ExploreMode, ProblemMode):
         """Say what a tool did, and keep it in the conversation so the model knows."""
         lang = self.lang.current
         self.telemetry.log("tool", name=tool.tool, language=lang.code)
+        turn.step(TurnStage.TOOL, name=tool.tool)
         turn.mark("reply_ready")             # how long the request took to be understood and done
         await self.sink.say(tool.text, lang, token)
         if self.state.mode not in (Mode.PAUSED, Mode.LISTENING):
             self.state.mode = Mode.IDLE
-        if not token.cancelled:
-            self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": tool.text}]
-            if self.memory.enabled and self.settings.get("memory.keep_conversation", True):
-                self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
-                self.memory.save()
+        if token.cancelled:
+            turn.cancel("tool_output", kind="tool")
+            return tool.text
+        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": tool.text}]
+        if self.memory.enabled and self.settings.get("memory.keep_conversation", True):
+            self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
+            self.memory.save()
+        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(tool.text))
         turn.finish(kind="tool", tool=tool.tool, language=lang.code)
         return tool.text
 
@@ -1756,18 +1803,33 @@ class App(LessonMode, ExploreMode, ProblemMode):
     async def voice_turn(self, audio, seconds: float) -> str | None:
         token = self.state.token()           # taken now, before waiting or transcribing
         turn = self.telemetry.turn(source="voice", audio_s=round(seconds, 2))
-        asker = self._asker()
-        if asker is not None and asker.waiting is not None:
-            # Jarvis is asking: "yes" or "ඔව්" answers it now (the asking turn holds the lock)
-            result = await asyncio.get_running_loop().run_in_executor(
-                self._stt_executor, self.transcriber.transcribe, audio)
-            text = "" if result.unclear else result.text
-            self.out(f"You [{self.lang.languages[result.language].name}, answering]: {result.text}")
-            answered = self._answer_question(text, "voice")
-            turn.finish(kind="confirm_answer", answered=answered == "")
-            return answered
-        async with self._turn_lock:
-            return await self._voice_turn(audio, turn, token)
+        turn.bind_input(source="voice", chars=0, generation=token.generation,
+                        language=self.lang.current.code)
+        with turn.bind():
+            try:
+                asker = self._asker()
+                if asker is not None and asker.waiting is not None:
+                    # A clear no cancels; positive voice input still requires the native button.
+                    result = await asyncio.get_running_loop().run_in_executor(
+                        self._stt_executor, self.transcriber.transcribe, audio)
+                    text = "" if result.unclear else result.text
+                    turn.context.input_chars = len(text)
+                    turn.step(TurnStage.TRANSCRIBED, language=result.language, chars=len(result.text),
+                              unclear=bool(result.unclear))
+                    self.out(f"You [{self.lang.languages[result.language].name}, answering]: {result.text}")
+                    answered = self._answer_question(text, "voice")
+                    turn.finish(kind="confirm_answer", answered=answered == "")
+                    return answered
+                async with self._turn_lock:
+                    return await self._voice_turn(audio, turn, token)
+            except asyncio.CancelledError:
+                turn.cancel("voice_task_cancelled")
+                raise
+            except Exception as exc:
+                turn.fail("voice_turn", exc)
+                raise
+            finally:
+                turn.ensure_finished(kind="unclassified", archiveable=False, learnable=False)
 
     async def _voice_turn(self, audio, turn: Turn, token: CancelToken) -> str | None:
         if token.cancelled:
@@ -1786,9 +1848,12 @@ class App(LessonMode, ExploreMode, ProblemMode):
         except Exception as exc:
             self.out(f"[speech recognition failed] {exc}")
             self.state.mode = Mode.IDLE
-            turn.finish(kind="stt_error", error=str(exc)[:200])
+            turn.fail("speech_to_text", exc, kind="stt_error")
             return None
         turn.mark("stt_done")
+        turn.context.input_chars = len(result.text)
+        turn.step(TurnStage.TRANSCRIBED, language=result.language, chars=len(result.text),
+                  probability=result.detected_probability, unclear=bool(result.unclear))
         if token.cancelled:                  # the kill switch or a new push-to-talk came meanwhile
             self.out(f"(stopped: \"{result.text[:60]}\" was not sent)" if result.text else "(stopped)")
             self._cancelled(turn, "after_stt")
@@ -1821,7 +1886,12 @@ class App(LessonMode, ExploreMode, ProblemMode):
             reply = await self._handle_text(result.text, "voice", turn, token)
         finally:
             self._heard_this_turn = None
-        if reply and not token.cancelled:
+        if not turn.finished:
+            if token.cancelled:
+                turn.cancel("after_answer")
+            else:
+                turn.finish(kind="built_in", language=self.lang.current.code, chars=len(reply or ""))
+        if reply and not token.cancelled and turn.archiveable:
             self._after_reply(result.text, reply)
         return reply
 
