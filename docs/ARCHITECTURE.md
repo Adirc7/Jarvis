@@ -112,6 +112,24 @@ the safety gate.
 search queries for skills). Audio, video, landmarks, recordings and files in
 private folders stay on the laptop (D7, D25).
 
+### Turn traces and memory provenance (built)
+
+Every typed or spoken request now has one full UUID and one terminal outcome:
+`completed`, `cancelled`, or `failed`. The request records ordered stages such
+as received, transcribed, memory lookup, routing, model, tool, output and
+archive. Ordinary telemetry emitted while the request runs is bound to the
+same UUID, so overlapping or interrupted requests cannot be mixed together.
+The terminal trace is delayed until final memory/archive processing finishes,
+and it is written exactly once.
+
+The structured trace is metadata-only. It may contain language, character
+counts, timing, route, provider, tool name/status, preference keys and opaque
+local conversation-record IDs. It never contains transcript or reply text,
+prompts, retrieved excerpts, audio, tool arguments, file contents or keys.
+An opaque memory ID stops resolving after `/forget`; the trace cannot recreate
+the deleted conversation. Failed, cancelled and interrupted replies are not
+archived or used by the personalization learner.
+
 ## 4. The models
 
 | Job | Model | Runs on | Status | Input, then output |

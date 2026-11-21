@@ -80,6 +80,11 @@ class Telemetry:
     def turn(self, **fields: Any) -> "Turn":
         return Turn(self, fields)
 
+    @staticmethod
+    def current_turn() -> "Turn | None":
+        """The turn bound to this async context, if any."""
+        return _CURRENT_TURN.get()
+
 
 class Turn:
     """Timing plus a privacy-safe, structured lifecycle for one request."""
@@ -107,6 +112,9 @@ class Turn:
         self.trace: dict[str, Any] | None = None
         self._lock = threading.RLock()
         self._input_bound = False
+        self._defer_terminal = False
+        self._terminal_written = False
+        self._terminal_fields: dict[str, Any] = {}
 
     @property
     def finished(self) -> bool:
@@ -143,6 +151,17 @@ class Turn:
         self.step(TurnStage.RECEIVED, source=source, chars=max(0, int(chars)),
                   generation=int(generation), language=language)
 
+    def defer_terminal(self) -> None:
+        """Let an outer request boundary persist the terminal trace.
+
+        App turns use this so archiving and other final post-processing stages
+        appear before the single terminal record.  Standalone Turn users keep
+        the original immediate-finish behaviour.
+        """
+        with self._lock:
+            if not self._terminal_written:
+                self._defer_terminal = True
+
     def mark(self, name: str) -> float:
         ms = (time.perf_counter() - self._t0) * 1000
         with self._lock:
@@ -161,10 +180,11 @@ class Turn:
 
     def finish(self, *, outcome: TurnOutcome | str | None = None,
                archiveable: bool | None = None, learnable: bool | None = None,
-               **fields: Any) -> TurnResult:
-        """Write one terminal trace. Repeated calls return the original result."""
+               replace_pending: bool = False, **fields: Any) -> TurnResult:
+        """Set one terminal result and persist it now unless the App deferred it."""
         with self._lock:
-            if self.result is not None:
+            if self.result is not None and not (
+                    replace_pending and self._defer_terminal and not self._terminal_written):
                 return self.result
             merged = {**self._fields, **fields}   # finish() values override start values
             kind = str(merged.get("kind", "unclassified"))
@@ -183,11 +203,30 @@ class Turn:
                 learnable = archiveable
             error_type = merged.get("error_type")
             self.result = TurnResult(outcome, kind, bool(archiveable), bool(learnable), error_type)
+            self._terminal_fields = merged
+            deferred = self._defer_terminal
+            result = self.result
+        if not deferred:
+            self.finalize()
+        return result
+
+    def finalize(self) -> TurnResult:
+        """Persist the current terminal result exactly once, with all stages so far."""
+        with self._lock:
+            if self.result is None:
+                raise RuntimeError("cannot finalize an unfinished turn")
+            if self._terminal_written:
+                return self.result
+            merged = dict(self._terminal_fields)
+            outcome = self.result.outcome
+            archiveable = self.result.archiveable
+            learnable = self.result.learnable
+            kind = self.result.kind
             duration_ms = round((time.perf_counter() - self._t0) * 1000, 1)
-            safe_terminal = {k: merged[k] for k in (
+            safe_terminal = {key: merged[key] for key in (
                 "route", "language", "provider", "chars", "at", "reason", "heard", "how", "why",
                 "score", "answered", "label", "intent", "confidence", "failure_stage", "error_type",
-            ) if k in merged}
+            ) if key in merged}
             self.trace = {
                 "event": "turn_trace",
                 "schema": TRACE_SCHEMA,
@@ -210,6 +249,7 @@ class Turn:
             }
             trace = dict(self.trace)
             marks = dict(self.marks)
+            self._terminal_written = True
         self._tel.log("turn_trace", **{k: v for k, v in trace.items()
                                        if k not in {"event", "session"}})
         self._tel.log("turn", turn=self.id, marks=marks, trace_version=TRACE_SCHEMA,
@@ -218,13 +258,13 @@ class Turn:
 
     def cancel(self, stage: str, *, kind: str = "cancelled", **fields: Any) -> TurnResult:
         return self.finish(outcome=TurnOutcome.CANCELLED, kind=kind, archiveable=False, learnable=False,
-                           at=stage, **fields)
+                           replace_pending=True, at=stage, **fields)
 
     def fail(self, stage: str, error: BaseException | str | None = None,
              *, kind: str = "failed", **fields: Any) -> TurnResult:
         error_type = type(error).__name__ if isinstance(error, BaseException) else (str(error) if error else None)
         return self.finish(outcome=TurnOutcome.FAILED, kind=kind, archiveable=False, learnable=False,
-                           failure_stage=stage, error_type=error_type, **fields)
+                           replace_pending=True, failure_stage=stage, error_type=error_type, **fields)
 
     def ensure_finished(self, *, kind: str = "unclassified", **fields: Any) -> TurnResult:
         return self.result or self.finish(kind=kind, **fields)

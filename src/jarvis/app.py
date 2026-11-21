@@ -552,6 +552,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 self.bus.loop.run_in_executor(self._stt_executor, ears, self.lang.current)
 
     def system_prompt(self, question: str = "") -> str:
+        turn = self.telemetry.current_turn()
         prompt = self.persona.system_prompt(
             language_instruction=self.lang.llm_instruction(),
             spoken=self.sink.spoken,
@@ -563,15 +564,33 @@ class App(LessonMode, ExploreMode, ProblemMode):
                        "Don't greet the user again; just carry on.")
         if self.memory.enabled:
             prompt += "\n\n" + self.memory.prompt_block(long_term=self.archive is not None)
+        memory_refs = ()
+        retrieval_status = "disabled"
         if question and self.archive is not None:
             try:
-                context = self.archive.prompt_block(question,
+                context, memory_refs = self.archive.prompt_context(question,
                     budget=max(1000, int(self.settings.get("memory.context_chars", 4000))))
+                retrieval_status = "completed"
                 if context:
                     prompt += "\n\n" + context
-            except (OSError, sqlite3.Error):
+            except (OSError, sqlite3.Error) as exc:
+                retrieval_status = "failed"
                 self.telemetry.log("memory_retrieval_error")
+                if turn is not None:
+                    self.telemetry.log("memory_trace_error", error_type=type(exc).__name__)
         prompt += self._personalization_note(question)
+        if question and turn is not None:
+            usage = (_PREFERENCE_TURN.get() or self._preference_trace)["usage"]
+            turn.step(
+                TurnStage.MEMORY,
+                status=retrieval_status,
+                archive_enabled=self.archive is not None,
+                retrieved_count=len(memory_refs),
+                retrieved_ids=[ref.id for ref in memory_refs],
+                requested_recall=personal_recall(question),
+                preference_source=usage["source"],
+                preference_keys=sorted({item["key"] for item in usage["applied"]}),
+            )
         return prompt
 
     @staticmethod
@@ -772,6 +791,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
             return answered
         token = token or self.state.token()           # taken now: a stop from here on cancels it
         turn = turn or self.telemetry.turn(source=source)
+        turn.defer_terminal()
         turn.bind_input(source=source, chars=len(text), generation=token.generation,
                         language=self.lang.current.code)
         with turn.bind():
@@ -779,14 +799,13 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 async with self._turn_lock:
                     self._show("you", text=text, source=source)
                     reply = await self._handle_text(text, source, turn, token)
-                    if not turn.finished:
-                        if token.cancelled:
-                            turn.cancel("after_answer")
-                        else:
-                            turn.finish(kind="built_in", language=self.lang.current.code,
-                                        chars=len(reply or ""))
+                    if token.cancelled:
+                        turn.cancel("after_answer")
+                    elif not turn.finished:
+                        turn.finish(kind="built_in", language=self.lang.current.code,
+                                    chars=len(reply or ""))
                     if reply and not token.cancelled and turn.archiveable:
-                        self._after_reply(text, reply)
+                        self._after_reply(text, reply, turn)
                     return reply
             except asyncio.CancelledError:
                 turn.cancel("task_cancelled")
@@ -796,6 +815,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 raise
             finally:
                 turn.ensure_finished(kind="unclassified", archiveable=False, learnable=False)
+                turn.finalize()
 
     async def _take_heard(self, hearing):
         """The emotion model's guess, if it's ready soon after Whisper (it never holds up a reply).
@@ -867,16 +887,23 @@ class App(LessonMode, ExploreMode, ProblemMode):
         note = heard.note_for_model(float(self.settings.get("emotion.min_confidence", 0.6)))
         return "\n\n" + note if note else ""
 
-    def _after_reply(self, question: str, reply: str) -> None:
+    def _after_reply(self, question: str, reply: str, turn: Turn | None = None) -> None:
         # Every completed typed/voice exchange, including tools and the stand-in,
         # becomes dated memory. Interrupted replies never reach this hook.
+        archive_status = "disabled"
+        archived = False
         if self.archive is not None:
             try:
-                self.archive.add(question, reply, session=self.telemetry.session_id)
-            except (OSError, sqlite3.Error):
+                archived = self.archive.add(question, reply, session=self.telemetry.session_id)
+                archive_status = "completed" if archived else "skipped"
+            except (OSError, sqlite3.Error) as exc:
+                archive_status = "failed"
                 self.telemetry.log("memory_archive_write_error")
+                self.telemetry.log("memory_trace_error", error_type=type(exc).__name__)
         if self.personalization is not None:
             self.personalization.completed(question)
+        if turn is not None:
+            turn.step(TurnStage.ARCHIVE, status=archive_status, store="conversation_archive", saved=archived)
         if (self.memory.enabled and self.settings.get("memory.keep_conversation", True)
                 and self.history and self.history[-1].get("content") == reply):
             self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
@@ -1803,6 +1830,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
     async def voice_turn(self, audio, seconds: float) -> str | None:
         token = self.state.token()           # taken now, before waiting or transcribing
         turn = self.telemetry.turn(source="voice", audio_s=round(seconds, 2))
+        turn.defer_terminal()
         turn.bind_input(source="voice", chars=0, generation=token.generation,
                         language=self.lang.current.code)
         with turn.bind():
@@ -1830,6 +1858,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 raise
             finally:
                 turn.ensure_finished(kind="unclassified", archiveable=False, learnable=False)
+                turn.finalize()
 
     async def _voice_turn(self, audio, turn: Turn, token: CancelToken) -> str | None:
         if token.cancelled:
@@ -1886,13 +1915,12 @@ class App(LessonMode, ExploreMode, ProblemMode):
             reply = await self._handle_text(result.text, "voice", turn, token)
         finally:
             self._heard_this_turn = None
-        if not turn.finished:
-            if token.cancelled:
-                turn.cancel("after_answer")
-            else:
-                turn.finish(kind="built_in", language=self.lang.current.code, chars=len(reply or ""))
+        if token.cancelled:
+            turn.cancel("after_answer")
+        elif not turn.finished:
+            turn.finish(kind="built_in", language=self.lang.current.code, chars=len(reply or ""))
         if reply and not token.cancelled and turn.archiveable:
-            self._after_reply(result.text, reply)
+            self._after_reply(result.text, reply, turn)
         return reply
 
     def _start_push_to_talk(self) -> None:

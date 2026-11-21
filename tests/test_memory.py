@@ -149,12 +149,31 @@ async def test_forget_clears_archive_and_preserves_import_receipts(settings):
 
 async def test_completed_exchanges_are_archived_but_cancelled_replies_are_not(settings):
     app, _, _ = _app(settings, ["A clear answer."])
-    await app.handle_text("Explain a torque vector")
+    completed = app.telemetry.turn(source="keyboard")
+    await app.handle_text("Explain a torque vector", turn=completed)
     assert app.archive.stats()["count"] == 1
+    archive_steps = [step for step in completed.steps if step.stage.value == "archive"]
+    assert len(archive_steps) == 1 and archive_steps[0].data["saved"] is True
     token = app.state.token()
     app.state.cancel_all()
-    await app.handle_text("An interrupted question", token=token)
+    cancelled = app.telemetry.turn(source="keyboard")
+    await app.handle_text("An interrupted question", turn=cancelled, token=token)
     assert app.archive.stats()["count"] == 1
+    assert not any(step.stage.value == "archive" for step in cancelled.steps)
+
+
+async def test_turn_trace_references_memory_without_copying_conversation_text(settings):
+    app, _, _ = _app(settings, ["We selected it earlier."])
+    secret = "distinctive-private-capstone-phrase"
+    assert app.archive.add(f"My project uses {secret}", "The old answer mentions a solar gateway.",
+                           when=datetime(2026, 10, 19, 9))
+    expected_id = app.archive.search(f"Which project uses {secret}?")[0]["id"]
+    turn = app.telemetry.turn(source="keyboard")
+    await app.handle_text(f"Which project uses {secret}?", turn=turn)
+    memory = next(step for step in turn.steps if step.stage.value == "memory")
+    assert memory.data["retrieved_ids"] == [expected_id]
+    trace = str(turn.trace)
+    assert secret not in trace and "solar gateway" not in trace
 
 
 async def test_conversation_archive_can_be_disabled_independently(settings):

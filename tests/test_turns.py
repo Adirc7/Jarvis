@@ -102,7 +102,8 @@ async def test_two_requests_at_once_are_answered_and_saved_in_order(settings):
     assert first_turn.id != second_turn.id
     assert first_turn.result.outcome is TurnOutcome.COMPLETED
     assert second_turn.result.outcome is TurnOutcome.COMPLETED
-    assert [step.stage.value for step in first_turn.steps] == ["received", "routed", "model", "output"]
+    assert [step.stage.value for step in first_turn.steps] == [
+        "received", "memory", "routed", "model", "output", "archive"]
 
 
 async def test_external_task_cancellation_records_one_cancelled_terminal(settings):

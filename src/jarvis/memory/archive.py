@@ -13,6 +13,7 @@ import re
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -53,11 +54,29 @@ def personal_recall(question: str) -> bool:
     return bool(PERSONAL_RECALL.search(question[:4000]))
 
 
+@dataclass(frozen=True)
+class MemoryRef:
+    """Opaque metadata for one saved exchange used in a model prompt.
+
+    Conversation text deliberately does not belong here.  The ID resolves only
+    inside the local archive and becomes harmless if the exchange is forgotten.
+    """
+
+    id: str
+    date: str
+    score: int
+
+
 def _words(text: str) -> set[str]:
     # Keep Sinhala combining marks with their letters; no encoder/model is needed.
     text = unicodedata.normalize("NFKC", text).casefold()
     text = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in text)
     return {w for w in text.split() if len(w) >= 3 and w not in STOP and not w.isdigit()}
+
+
+def _relevance(words: set[str], row: dict) -> int:
+    q_words, a_words = _words(row["question"]), _words(row["reply"])
+    return sum(3 for word in words if word in q_words) + sum(1 for word in words if word in a_words)
 
 
 def _period(question: str, now: datetime) -> tuple[str, str] | None:
@@ -192,20 +211,20 @@ class ConversationArchive:
         sql = "SELECT * FROM exchanges" + (" WHERE " + " AND ".join(clauses) if clauses else "")
         with self._db() as db:
             rows = [dict(r) for r in db.execute(sql + " ORDER BY time DESC LIMIT 200", params)]
-        def score(row):
-            q_words, a_words = _words(row["question"]), _words(row["reply"])
-            return sum(3 for w in words if w in q_words) + sum(1 for w in words if w in a_words)
         if words:
-            rows.sort(key=lambda r: (score(r), r["time"]), reverse=True)
-            rows = [r for r in rows if score(r)]
+            rows.sort(key=lambda row: (_relevance(words, row), row["time"]), reverse=True)
+            rows = [row for row in rows if _relevance(words, row)]
         return rows[:limit]
 
-    def prompt_block(self, question: str, *, budget: int = 4000, now: datetime | None = None) -> str:
+    def prompt_context(self, question: str, *, budget: int = 4000,
+                       now: datetime | None = None) -> tuple[str, tuple[MemoryRef, ...]]:
+        """Return bounded prompt text plus metadata-only references actually used."""
         budget = max(0, int(budget))
         hits = self.search(question, now=now)
+        words = set(sorted(_words(question), key=lambda word: (-len(word), word))[:24])
         recall = personal_recall(question)
         if not hits and not recall:
-            return ""
+            return "", ()
         stats = self.stats()
         lines = ["Local conversation archive: " + str(stats["count"]) + " saved exchanges; "
                  + (f"available dates {stats['first'][:10]} to {stats['last'][:10]}." if stats["count"] else "empty."),
@@ -218,7 +237,8 @@ class ConversationArchive:
             lines.append("No saved exchanges match the requested topic/date. Say which records are available; "
                          "timing logs without transcript text cannot reconstruct the missing conversation.")
         if sum(len(s) + 1 for s in lines) > budget:
-            return ""
+            return "", ()
+        references: list[MemoryRef] = []
         for row in hits:
             block = json.dumps({"date": row["time"], "source": row["source"],
                                 "user_said": row["question"][:1200], "assistant_replied": row["reply"][:1600]},
@@ -226,7 +246,11 @@ class ConversationArchive:
             if sum(len(s) + 1 for s in lines) + len(block) > budget:
                 break
             lines.append(block)
-        return "\n".join(lines)
+            references.append(MemoryRef(str(row["id"]), str(row["time"])[:10], _relevance(words, row)))
+        return "\n".join(lines), tuple(references)
+
+    def prompt_block(self, question: str, *, budget: int = 4000, now: datetime | None = None) -> str:
+        return self.prompt_context(question, budget=budget, now=now)[0]
 
     def recall(self, question: str, *, language: str = "en", now: datetime | None = None) -> str:
         """An extractive dated record view, usable even without an answering model."""

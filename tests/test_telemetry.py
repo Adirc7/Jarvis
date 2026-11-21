@@ -40,6 +40,29 @@ def test_finish_is_idempotent_and_outcomes_are_explicit(tmp_path):
     assert sum(line["event"] == "turn" for line in lines) == 1
 
 
+def test_deferred_terminal_includes_postprocessing_and_can_be_replaced(tmp_path):
+    tel = Telemetry(tmp_path / "t.jsonl")
+    turn = tel.turn(source="keyboard")
+    turn.defer_terminal()
+    turn.finish(kind="chat")
+    turn.step(TurnStage.ARCHIVE, saved=True, store="conversation_archive")
+    before = [json.loads(line) for line in (tmp_path / "t.jsonl").read_text().splitlines()]
+    assert not any(line["event"] in {"turn", "turn_trace"} for line in before)
+    turn.finalize()
+    lines = [json.loads(line) for line in (tmp_path / "t.jsonl").read_text().splitlines()]
+    trace = next(line for line in lines if line["event"] == "turn_trace")
+    assert trace["steps"][-1]["stage"] == "archive" and trace["steps"][-1]["saved"] is True
+    assert sum(line["event"] == "turn_trace" for line in lines) == 1
+
+    failed = tel.turn(source="keyboard")
+    failed.defer_terminal()
+    failed.finish(kind="chat")
+    failed.fail("postprocess", ValueError("private message must not be logged"))
+    failed.finalize()
+    assert failed.result.outcome is TurnOutcome.FAILED
+    assert "private message" not in json.dumps(failed.trace)
+
+
 def test_interleaved_bound_events_keep_their_turn_ids(tmp_path):
     tel = Telemetry(tmp_path / "t.jsonl")
     one, two = tel.turn(source="keyboard"), tel.turn(source="voice")
