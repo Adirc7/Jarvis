@@ -235,15 +235,16 @@ async def test_the_conversation_column_and_the_map_layer_by_voice(settings):
     asked = []
     from types import SimpleNamespace as NS
 
-    def call(name, args):                  # the gate's Outcome, as InfoTools.call gives it
+    def call(name, args, *, turn_id=None):  # the gate's Outcome, as InfoTools.call gives it
         layer = json.loads(args)["layer"]
-        asked.append((name, json.loads(args)))
+        asked.append((name, json.loads(args), turn_id))
         return NS(text=f"Showing the {layer}.", status="done",
                   result=NS(summary=f"Showing the {layer}.", data={"say": ("map_layer", {"layer": layer})}))
     app.info = NS(call=call, names=lambda: set(), board=None)
     app.panel = "map"
     assert await app.handle_text("sulanga pennanna") == "Showing the wind."
-    assert asked[-1] == ("map_view", {"action": "layer", "layer": "wind"})
+    assert asked[-1][:2] == ("map_view", {"action": "layer", "layer": "wind"})
+    assert asked[-1][2]
     # In Sinhala script Friday answers, in Sinhala, with the layer's Sinhala name
     assert await app.handle_text("වලාකුළු පෙන්නන්න") == "සිතියමේ වලාකුළු පෙන්නනවා."
     assert asked[-1][1]["layer"] == "clouds"

@@ -54,12 +54,27 @@ class Asker:
         self.on_done: Callable[[], None] | None = None
         self.last_how: str | None = None
         self._pending: dict | None = None
+        self._state_lock = threading.RLock()
 
     def __call__(self, tool: Any, args: dict, words: str, timeout_s: float = 60.0) -> bool:
+        return self.ask_for_action(tool, args, words, timeout_s=timeout_s)
+
+    def ask_for_action(self, tool: Any, args: dict, words: str, *, turn_id: str | None = None,
+                       action_id: str | None = None, timeout_s: float = 60.0) -> bool:
+        """Ask with safe provenance metadata while preserving the old callable API."""
         with _one_at_a_time:
-            state: dict[str, Any] = {"answer": None, "how": None, "words": words}
+            state: dict[str, Any] = {
+                "answer": None,
+                "how": None,
+                "words": words,
+                "turn_id": turn_id,
+                "action_id": action_id,
+                "tool": str(getattr(tool, "name", "") or ""),
+                "tier": str(getattr(getattr(tool, "tier", None), "value", "") or ""),
+            }
             self.last_how = None
-            self._pending = state
+            with self._state_lock:
+                self._pending = state
             if self.on_ask is not None:
                 try:
                     self.on_ask(words)
@@ -68,7 +83,8 @@ class Asker:
             try:
                 clicked = self.show(words, timeout_s, state)
             finally:
-                self._pending = None
+                with self._state_lock:
+                    self._pending = None
                 gc.collect()        # Tk's objects freed on this thread (see _show)
                 if self.on_done is not None:
                     try:
@@ -86,18 +102,30 @@ class Asker:
     @property
     def waiting(self) -> str | None:
         """What Jarvis is asking about, while the box is open."""
-        pending = self._pending
-        return None if pending is None or pending["answer"] is not None else pending["words"]
+        with self._state_lock:
+            pending = self._pending
+            return None if pending is None or pending["answer"] is not None else pending["words"]
+
+    @property
+    def pending_context(self) -> dict[str, str] | None:
+        """Opaque IDs and fixed labels for the pending action; never its arguments or wording."""
+        with self._state_lock:
+            pending = self._pending
+            if pending is None or pending["answer"] is not None:
+                return None
+            return {key: str(pending[key]) for key in ("turn_id", "action_id", "tool", "tier")
+                    if pending.get(key)}
 
     def answer(self, yes: bool, how: str) -> bool:
         """Cancel from an external channel; positive external answers never approve."""
-        pending = self._pending
-        if pending is None or pending["answer"] is not None:
-            return False
-        if yes:
-            return False
-        pending["how"], pending["answer"] = how, False
-        return True
+        with self._state_lock:
+            pending = self._pending
+            if pending is None or pending["answer"] is not None:
+                return False
+            if yes:
+                return False
+            pending["how"], pending["answer"] = how, False
+            return True
 
 
 def _show(words: str, timeout_s: float, state: dict) -> bool:

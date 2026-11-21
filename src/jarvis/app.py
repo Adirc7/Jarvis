@@ -720,6 +720,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
     def _ask_aloud(self, words: str) -> None:
         """From the gate's thread, when the box opens: Jarvis says the question too."""
         self._set_confirmation_waiting(True)
+        asker = self._asker()
+        self.telemetry.log("confirmation_requested", **self._confirmation_trace(asker))
         lang = self.lang.current
         what = words[:1].lower() + words[1:] if lang.code == "en" else words
         line = said("confirm_ask", lang.code, what=what.rstrip("."))
@@ -740,6 +742,15 @@ class App(LessonMode, ExploreMode, ProblemMode):
     def _confirmation_done(self) -> None:
         self._set_confirmation_waiting(False)
 
+    @staticmethod
+    def _confirmation_trace(asker: Any) -> dict[str, str]:
+        """Only opaque provenance and fixed labels may enter confirmation telemetry."""
+        context = getattr(asker, "pending_context", None) or {}
+        safe = {key: str(context[key]) for key in ("action_id", "tool", "tier") if context.get(key)}
+        if context.get("turn_id"):
+            safe["turn"] = str(context["turn_id"])
+        return safe
+
     def _answer_question(self, text: str, source: str) -> str | None:
         """While the box is open, external channels may cancel but never approve."""
         from .tools.confirm import yes_or_no
@@ -755,15 +766,16 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 asyncio.ensure_future(self.sink.say(line, self.lang.current, self.state.token()))
             return line
         how = "voice" if source == "voice" else "typed"
+        trace = self._confirmation_trace(asker)
         if yes:
             line = said("confirm_click_required", self.lang.current.code)
             self.out(f"Jarvis: {line}")
             if self._loop is not None:
                 asyncio.ensure_future(self.sink.say(line, self.lang.current, self.state.token()))
-            self.telemetry.log("confirm_rejected", how=how, yes=True)
+            self.telemetry.log("confirm_rejected", how=how, yes=True, **trace)
             return line
         asker.answer(False, how)
-        self.telemetry.log("confirm_answer", how=how, yes=False)
+        self.telemetry.log("confirm_answer", how=how, yes=False, **trace)
         return ""                         # the turn that asked says what happened
 
     def _watch_thumbs(self, hands, timestamp_ms: int) -> None:
@@ -778,10 +790,13 @@ class App(LessonMode, ExploreMode, ProblemMode):
         answer = self._thumbs.update(timestamp_ms / 1000, hands)
         if answer is True:
             self.out("\n[thumbs up cannot approve: use the confirmation window]")
-            self.telemetry.log("confirm_rejected", how="thumbs up", yes=True)
-        elif answer is False and asker.answer(False, "thumbs down"):
-            self.out("\n[thumbs down: cancelled]")
-            self.telemetry.log("confirm_answer", how="thumbs down", yes=False)
+            self.telemetry.log("confirm_rejected", how="thumbs up", yes=True,
+                               **self._confirmation_trace(asker))
+        elif answer is False:
+            trace = self._confirmation_trace(asker)
+            if asker.answer(False, "thumbs down"):
+                self.out("\n[thumbs down: cancelled]")
+                self.telemetry.log("confirm_answer", how="thumbs down", yes=False, **trace)
 
     async def handle_text(self, text: str, source: str = "keyboard", turn: Turn | None = None,
                           token: CancelToken | None = None) -> str:
@@ -1052,9 +1067,11 @@ class App(LessonMode, ExploreMode, ProblemMode):
             layer = next((k for k, rx in MAP_LAYER_RX.items() if rx.search(normalize(text))), None)
             if layer is not None:
                 out = await asyncio.get_running_loop().run_in_executor(
-                    None, lambda: self.info.call("map_view", json.dumps({"action": "layer", "layer": layer})))
+                    None, lambda: self.info.call("map_view", json.dumps({"action": "layer", "layer": layer}),
+                                                 turn_id=turn.id))
+                self._record_tool_outcome(turn, "map_view", out)
                 return await self._tool_reply(text, ToolSaid("map_layer", words_for(out, self.lang.current.code)),
-                                              turn, token)
+                                              turn, token, trace=False)
         if self.panel and CLOSE_PANEL.search(text) and len(normalize(text).split()) <= 8:
             # "Leave the map", "back to Jarvis": the map or board in the window closes,
             # instead of the web tools' "go back" (30 Oct: "There's no page to go back to").
@@ -1484,6 +1501,24 @@ class App(LessonMode, ExploreMode, ProblemMode):
         return (self.web.pending is not None or on_results or bool(TOOL_WORDS.search(text))
                 or (self.desk is not None and bool(DESK_WORDS.search(text))))
 
+    @staticmethod
+    def _record_tool_outcome(turn: Turn, name: str, outcome: Any) -> None:
+        """Join a gate result to its turn without copying arguments, text, paths or errors."""
+        fields: dict[str, Any] = {"name": name}
+        action_id = str(getattr(outcome, "action_id", "") or "")
+        if re.fullmatch(r"[0-9a-f]{32}", action_id):
+            fields["action_id"] = action_id
+        tier = str(getattr(outcome, "tier", "") or "")
+        if tier in {"just do it", "do and log", "ask first", "never"}:
+            fields["tier"] = tier
+        confirmed_by = getattr(outcome, "confirmed_by", None)
+        if confirmed_by in {"click", "voice", "typed", "thumbs down"}:
+            fields["confirmed_by"] = confirmed_by
+        verified = getattr(outcome, "verified", None)
+        if isinstance(verified, bool):
+            fields["verified"] = verified
+        turn.step(TurnStage.TOOL, status=str(getattr(outcome, "status", "failed")), **fields)
+
     async def _model_tools(self, text: str, calls: list[ToolCall], turn: Turn, token: CancelToken,
                            route: str = "general") -> str:
         """Do what the model chose (WebTools and the gate check every argument), then say it.
@@ -1503,10 +1538,11 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 problem_call = call
                 continue
             if self.info is not None and call.name in self.info.names():
-                outcome = await loop.run_in_executor(None, lambda c=call: self.info.call(c.name, c.arguments))
+                outcome = await loop.run_in_executor(
+                    None, lambda c=call: self.info.call(c.name, c.arguments, turn_id=turn.id))
                 self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
                                    reasons=outcome.reasons[:3], arguments=call.arguments[:200])
-                turn.step(TurnStage.TOOL, status=outcome.status, name=call.name)
+                self._record_tool_outcome(turn, call.name, outcome)
                 data = outcome.result.data if outcome.result is not None else {}
                 if outcome.acted and data.get("for_model"):
                     fetched.append((data.get("kind", "research"), data["for_model"]))
@@ -1523,11 +1559,13 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 self._matlab_at = time.monotonic()
                 arguments = call.arguments
                 for attempt in range(2):                       # the run, and one repair if it hit an error
-                    job = loop.run_in_executor(None, lambda a=arguments: self.matlab.call("run_matlab", a))
+                    job = loop.run_in_executor(
+                        None, lambda a=arguments: self.matlab.call("run_matlab", a, turn_id=turn.id))
                     if self.matlab.will_ask(arguments):          # the click box is opening: say where the code is
                         words = MATLAB_ASK if attempt == 0 else MATLAB_FIXED
                         await self.sink.say(words.get(lang.code, words["en"]), lang, token)
                     outcome = await job
+                    self._record_tool_outcome(turn, call.name, outcome)
                     self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
                                        reasons=outcome.reasons[:3], arguments=arguments[:200], attempt=attempt)
                     data = outcome.result.data if outcome.result is not None else {}
@@ -1541,7 +1579,6 @@ class App(LessonMode, ExploreMode, ProblemMode):
                     if fixed is None or token.cancelled:
                         break
                     arguments = fixed
-                turn.step(TurnStage.TOOL, status=outcome.status, name=call.name)
                 self._matlab_at = time.monotonic()
                 if data.get("for_model") and outcome.status != "cancelled":
                     fetched.append(("matlab", data["for_model"]))   # ran, failed or refused: the model explains
@@ -1552,10 +1589,11 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 # papers): anything above "just do it" needs a click.
                 untrusted = bool(self.web is not None and self.web.listed) or bool(self._recent_info_note())
                 outcome = await loop.run_in_executor(
-                    None, lambda c=call, u=untrusted: self.desk.call(c.name, c.arguments, untrusted=u))
+                    None, lambda c=call, u=untrusted: self.desk.call(
+                        c.name, c.arguments, untrusted=u, turn_id=turn.id))
                 self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
                                    reasons=outcome.reasons[:3], arguments=call.arguments[:200])
-                turn.step(TurnStage.TOOL, status=outcome.status, name=call.name)
+                self._record_tool_outcome(turn, call.name, outcome)
                 result = ToolSaid(f"desk_{call.name}_{outcome.status}", words_for(outcome, lang.code))
                 self._show("action", tool=call.name, status=outcome.status, text=outcome.text)
             elif call.name == "go_back" and self.panel:     # "go back" with the map open: close the map
@@ -1760,11 +1798,12 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self.out(f"\nJarvis: {words}")
         await self.sink.say(words, self.lang.current, self.state.token())
 
-    async def _tool_reply(self, text: str, tool, turn: Turn, token: CancelToken) -> str:
+    async def _tool_reply(self, text: str, tool, turn: Turn, token: CancelToken, *, trace: bool = True) -> str:
         """Say what a tool did, and keep it in the conversation so the model knows."""
         lang = self.lang.current
         self.telemetry.log("tool", name=tool.tool, language=lang.code)
-        turn.step(TurnStage.TOOL, name=tool.tool)
+        if trace:
+            turn.step(TurnStage.TOOL, name=tool.tool)
         turn.mark("reply_ready")             # how long the request took to be understood and done
         await self.sink.say(tool.text, lang, token)
         if self.state.mode not in (Mode.PAUSED, Mode.LISTENING):

@@ -14,6 +14,7 @@ from jarvis.agent.llm import FallbackLLM, Provider
 from jarvis.app import App
 from jarvis.telemetry import Telemetry
 from jarvis.tools import matlab as M
+from jarvis.tools.gate import ActionLog
 from jarvis.tools.matlab import Engine, MatlabTools, blocked, find_engine
 from jarvis.ui.server import LiveView
 
@@ -165,6 +166,24 @@ def test_no_click_means_no_run_and_blocked_code_isnt_even_asked(tmp_path):
     no_ask, asked2, _ = tools(tmp_path, FakeRun(), ask_first=False)
     assert no_ask.call("run_matlab", json.dumps({"title": "t", "code": "x = 1"})).status == "claimed" and asked2 == []
     assert t.call("run_matlab", json.dumps({"title": "t", "code": "x" * 6001})).status == "refused"
+
+
+def test_pre_gate_matlab_decisions_keep_turn_and_action_provenance(tmp_path):
+    logs = tmp_path / "logs"
+    t = MatlabTools(tmp_path / "Jarvis", OCTAVE, log=ActionLog(logs), confirm=ClickConfirm(),
+                    show_board=lambda board: True, popen=FakeRun())
+    refused = t.call("run_matlab", json.dumps({"title": "blocked", "code": "system('dir')"}),
+                     turn_id="turn-blocked")
+    not_code = t.call("run_matlab", json.dumps({"title": "words", "code": "this is only a description"}),
+                      turn_id="turn-words")
+
+    rows = [json.loads(line) for line in next(logs.glob("actions-*.jsonl")).read_text(encoding="utf-8").splitlines()]
+    assert [(row["turn_id"], row["action_id"], row["decision"]) for row in rows] == [
+        ("turn-blocked", refused.action_id, "refused"),
+        ("turn-words", not_code.action_id, "not_code"),
+    ]
+    assert refused.action_id != not_code.action_id
+    assert refused.tier == not_code.tier == "ask first"
 
 
 def test_errors_and_a_run_that_never_ends(tmp_path, monkeypatch):
