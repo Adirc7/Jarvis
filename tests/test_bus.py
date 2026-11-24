@@ -46,3 +46,52 @@ async def test_full_queue_without_drop_oldest_counts_drops():
     bus.publish(UserText(text="b", language="en"))
     assert q.get_nowait().text == "a"            # first one is never lost
     assert bus.dropped["agent:UserText"] == 1
+
+
+async def test_full_queue_evicts_pending_event_for_kill_switch():
+    bus = EventBus()
+    bus.bind()
+    q = bus.subscribe(Event, maxsize=2, name="agent")
+    bus.publish(UserText(text="pending", language="en"))
+    bus.publish(GestureEvent(name="point", x=0.1, y=0.2))
+
+    bus.publish(KillSwitchPressed(source="hotkey"))
+
+    queued = [q.get_nowait(), q.get_nowait()]
+    assert isinstance(queued[0], GestureEvent)
+    assert isinstance(queued[1], KillSwitchPressed)
+    assert queued[1].source == "hotkey"
+    assert bus.dropped["agent:UserText"] == 1
+    assert bus.dropped["agent:KillSwitchPressed"] == 0
+
+
+async def test_new_kill_switch_replaces_older_kill_switch_in_full_queue():
+    bus = EventBus()
+    bus.bind()
+    q = bus.subscribe(KillSwitchPressed, maxsize=1, name="safety")
+    bus.publish(KillSwitchPressed(source="first"))
+
+    bus.publish(KillSwitchPressed(source="second"))
+
+    assert q.qsize() == 1
+    assert q.get_nowait().source == "second"
+    assert bus.dropped["safety:KillSwitchPressed"] == 1
+
+
+async def test_threadsafe_kill_switch_survives_full_queue():
+    bus = EventBus()
+    bus.bind()
+    q = bus.subscribe(Event, maxsize=1, name="agent")
+    bus.publish(UserText(text="pending", language="en"))
+
+    worker = threading.Thread(
+        target=lambda: bus.publish_threadsafe(KillSwitchPressed(source="thread"))
+    )
+    worker.start()
+    worker.join()
+    await asyncio.sleep(0)  # let the loop run the call_soon_threadsafe callback
+
+    event = await asyncio.wait_for(q.get(), timeout=1)
+    assert isinstance(event, KillSwitchPressed)
+    assert event.source == "thread"
+    assert bus.dropped["agent:UserText"] == 1

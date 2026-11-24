@@ -70,17 +70,18 @@ more `play` calls; barge-in, with the old reply not saved.
   Piper dilu); IMPLEMENTATION_PLAN status (memory and the router are built;
   emotion detection is not).
 
-## Group 3: later
+## Group 3: later (reliability subset completed 25 Nov 2026)
 
 - The wheel doesn't include `config/` (Jarvis runs from the folder, so this
   only matters if it's ever installed as a package).
-- Telemetry: guard file writes so a disk error can't stop a turn; consider
-  not logging dropped reply text (`llm_leak_dropped`).
+- **Completed:** telemetry file-system errors disable disk persistence without
+  stopping the turn; the diagnostic keeps only the exception type.  The
+  `llm_leak_dropped` event records counts, never dropped reply text.
 - `friday_voice_test.py`: pin the kNN-VC commit instead of
   `torch.hub.load(..., trust_repo=True)` on the latest; add download hashes
   in setup.
-- Event bus: the kill switch must never be dropped when a queue is full
-  (`bus.py`, around line 71).
+- **Completed:** when a subscriber queue is full, a kill-switch event displaces
+  a pending event and remains deliverable; the displacement is counted.
 - Licences (GPL dependencies, the non-commercial Tamil voice) if Jarvis is
   ever published; `requires-python` says 3.11 but only 3.12 is tested.
 

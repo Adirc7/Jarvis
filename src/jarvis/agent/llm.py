@@ -560,7 +560,8 @@ class FallbackLLM:
                     yield tail
                 if leak.dropped:
                     self.telemetry.log("llm_leak_dropped", provider=p.name, model=p.model,
-                                       text=" | ".join(leak.dropped)[:300])
+                                       dropped_count=len(leak.dropped),
+                                       dropped_chars=sum(len(part) for part in leak.dropped))
                 named = [(name, args or "{}") for name, args in (calls[i] for i in sorted(calls)) if name]
                 if named:
                     if not started:

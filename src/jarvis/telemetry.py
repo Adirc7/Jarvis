@@ -63,6 +63,7 @@ def _live_ms(value: Any) -> float:
 class Telemetry:
     def __init__(self, path: Path | None):
         self.path = path
+        self.write_error: str | None = None
         self.session_id = uuid.uuid4().hex[:8]
         self._lock = threading.Lock()
         self._live_lock = threading.RLock()
@@ -70,7 +71,13 @@ class Telemetry:
         self._active_turns: dict[str, tuple[int, Turn]] = {}
         self._latest_finalized: dict[str, Any] | None = None
         if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                # Telemetry is observational: storage failure must never stop Jarvis.
+                # Keep only a fixed diagnostic type, never the path or exception text.
+                self.write_error = type(exc).__name__
+                self.path = None
 
     @classmethod
     def for_session(cls, log_dir: Path | str = "logs", prefix: str = "session") -> "Telemetry":
@@ -90,8 +97,17 @@ class Telemetry:
         record = {"t": round(time.time(), 3), "session": self.session_id, "event": event, **fields}
         line = json.dumps(record, ensure_ascii=False, default=str)
         with self._lock:
-            with open(self.path, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            path = self.path
+            if path is None:
+                return
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError as exc:
+                # Do not recursively log this failure.  One failed write disables
+                # disk persistence for the session while live turn state continues.
+                self.write_error = type(exc).__name__
+                self.path = None
 
     @contextmanager
     def span(self, event: str, **fields: Any) -> Iterator[dict[str, Any]]:

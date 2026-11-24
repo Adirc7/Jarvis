@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -235,3 +236,77 @@ def test_disabled_telemetry_writes_nothing(tmp_path):
     with tel.span("x"):
         pass
     assert list(tmp_path.iterdir()) == []
+
+
+def test_mkdir_failure_disables_disk_logging_but_keeps_live_trace(monkeypatch, tmp_path):
+    secret = "PRIVATE_TELEMETRY_PATH_6f1e"
+
+    def fail_mkdir(_path, *args, **kwargs):
+        raise PermissionError(secret)
+
+    monkeypatch.setattr(Path, "mkdir", fail_mkdir)
+    tel = Telemetry(tmp_path / secret / "turns.jsonl")
+
+    assert tel.path is None
+    assert tel.write_error == "PermissionError"
+    assert secret not in tel.write_error
+
+    turn = tel.turn(source="keyboard")
+    turn.step(TurnStage.RECEIVED)
+    turn.finish(kind="chat")
+    snapshot = tel.turn_snapshot()
+    assert snapshot is not None and snapshot["state"] == "completed"
+
+
+@pytest.mark.parametrize("failure_point", ["open", "write"])
+def test_log_io_failure_is_swallowed_once_and_disables_later_writes(
+        monkeypatch, tmp_path, failure_point):
+    secret = "PRIVATE_TELEMETRY_WRITE_9a2c"
+    calls = 0
+
+    class BrokenFile:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def write(self, _line):
+            raise OSError(secret)
+
+    def broken_open(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if failure_point == "open":
+            raise PermissionError(secret)
+        return BrokenFile()
+
+    tel = Telemetry(tmp_path / "turns.jsonl")
+    monkeypatch.setattr("builtins.open", broken_open)
+    tel.log("first")
+    tel.log("second")
+
+    assert calls == 1
+    assert tel.path is None
+    assert tel.write_error == ("PermissionError" if failure_point == "open" else "OSError")
+    assert secret not in tel.write_error
+
+    turn = tel.turn(source="keyboard")
+    turn.step(TurnStage.ROUTED)
+    turn.finish(kind="chat")
+    assert tel.turn_snapshot()["state"] == "completed"
+
+
+def test_span_preserves_application_exception_when_telemetry_write_fails(monkeypatch, tmp_path):
+    tel = Telemetry(tmp_path / "turns.jsonl")
+
+    def broken_open(*args, **kwargs):
+        raise OSError("PRIVATE_DISK_FAILURE")
+
+    monkeypatch.setattr("builtins.open", broken_open)
+    with pytest.raises(ValueError, match="original application failure"):
+        with tel.span("tool"):
+            raise ValueError("original application failure")
+
+    assert tel.write_error == "OSError"
+    assert tel.path is None
