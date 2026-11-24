@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeClient  # noqa: F401 - the fixtures live there
-from test_knowledge import TwoStep
+from test_knowledge import TwoStep, untrusted_payload
 
 from jarvis.agent.llm import FallbackLLM, Provider
 from jarvis.app import App
@@ -225,7 +225,8 @@ async def test_ask_for_matlab_and_jarvis_runs_it_and_explains(settings, tmp_path
     assert "Jarvis: The code's on the board. Click Run if it looks right." in said
     boards = [d for k, d in shown if k == "board"]
     assert boards[0]["steps"][0]["code"] == ODE and boards[-1]["steps"][-1]["image"].endswith("figure1.png")
-    assert "y(20) = -0.0020" in model.requests[1]["messages"][0]["content"]       # the answer is from the output
+    assert "y(20) = -0.0020" not in model.requests[1]["messages"][0]["content"]
+    assert "y(20) = -0.0020" in untrusted_payload(model.requests[1])["content"]  # the answer is from the output
     assert "matlab" in app._tools_for("and with less damping?", "general")[2]       # a follow-up to the run
     app.recent_info = None
     app.history += [{"role": "user", "content": "thanks"}, {"role": "assistant", "content": "You're welcome."}]
@@ -280,7 +281,7 @@ async def test_a_refused_board_still_gets_an_answer_in_words(settings, tmp_path)
               out=lambda *a, **k: None, info=info)
     reply = await app.handle_text("solve y'' + 0.5y' + 4y = 0 on the board")
     assert reply == "The roots are minus a quarter plus or minus about 1.98 i."
-    assert "couldn't use the arguments" in model.requests[1]["messages"][0]["content"]
+    assert "couldn't use the arguments" in untrusted_payload(model.requests[1])["content"]
 
 
 @pytest.mark.parametrize("question", [
@@ -422,9 +423,10 @@ async def test_jarvis_explains_the_plot_from_its_measured_data_not_the_code(sett
     from types import SimpleNamespace as NS
     app.view = NS(publish=lambda *a, **k: None, viewers=1, url="http://127.0.0.1:1/")
     await app.handle_text("solve y'' + 0.5y' + 4y = 0 in MATLAB and plot it")
-    answer = model.requests[1]["messages"][0]["content"]
-    assert "3 peaks; the first (x, y): (3.16, 0.453)" in answer                      # the plot, measured
-    assert "never read the code" in answer and "what is special about this case" in answer
+    system = model.requests[1]["messages"][0]["content"]
+    measured_data = untrusted_payload(model.requests[1])["content"]
+    assert "3 peaks; the first (x, y): (3.16, 0.453)" in measured_data               # the plot, measured
+    assert "never read the code" in system and "what is special about this case" in system
     assert boards[-1]["steps"][1] == {"text": "Output", "code": "y(10) = 0.0533"}     # measurements stay off the board
     assert app.llm.last_route == "teach"                                              # explained by a teaching model
     assert "for jarvis_k = 1:min(numel(jarvis_figs), 8)\n  jarvis_axes = findall" in M.WRAPPER

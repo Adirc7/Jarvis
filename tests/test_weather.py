@@ -174,7 +174,7 @@ def test_the_weather_map_page_escapes_what_it_shows():
 
 
 async def test_jarvis_answers_from_the_forecast_with_its_view(settings, tmp_path):
-    from test_knowledge import TwoStep
+    from test_knowledge import TwoStep, untrusted_payload
 
     from jarvis.agent.llm import FallbackLLM, Provider
     from jarvis.app import App
@@ -187,7 +187,8 @@ async def test_jarvis_answers_from_the_forecast_with_its_view(settings, tmp_path
     reply = await app.handle_text("will it rain in Malabe this week")
     assert reply.endswith("My take: take an umbrella to SLIIT.")
     system = model.requests[1]["messages"][0]["content"]
-    assert "Weather for Malabe" in system and "Never invent a number" in system and "hotline 117" in system
+    assert "Weather for Malabe" not in system and "Never invent a number" in system and "hotline 117" in system
+    assert "Weather for Malabe" in untrusted_payload(model.requests[1])["content"]
     assert "tools" not in model.requests[1]
 
 
