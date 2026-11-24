@@ -130,6 +130,14 @@ An opaque memory ID stops resolving after `/forget`; the trace cannot recreate
 the deleted conversation. Failed, cancelled and interrupted replies are not
 archived or used by the personalization learner.
 
+The desktop window receives an even smaller live projection: the opaque turn
+ID, active or terminal state, a fixed request kind, total elapsed time, and the
+ordered stage name/status/timing. Stage data and ordinary telemetry payloads
+are never copied into that projection. The window therefore cannot reveal a
+prompt, transcript, path, tool argument, retrieved memory, result text or raw
+error through its request-trace panel, even though the local diagnostic trace
+contains additional approved metadata.
+
 ## 4. The models
 
 | Job | Model | Runs on | Status | Input, then output |
@@ -283,7 +291,7 @@ thumbs up or down) updates the counts. Later the counts are kept per
 emotional state (a **contextual bandit**). It never leaves the range you
 allow, and real distress always gets a supportive reply.
 
-## 9. Safety: the gate (planned, Phase 2, D25)
+## 9. Safety: the gate (built foundation, Phase 2, D25)
 
 ```mermaid
 flowchart LR
@@ -310,6 +318,11 @@ flowchart LR
 - **Voice can cancel but never confirm;** the confirm box's buttons are
   written by code from the exact action, and typed alternatives go back
   through the gate.
+- **Every gated attempt has an opaque action ID.** Its local action-log rows
+  carry the originating request's turn ID, while the request trace keeps only
+  the action ID, fixed tool/tier labels, confirmation method and verification
+  result. The UI never reads whole action-log rows because those intentionally
+  contain bounded arguments and result summaries for local auditing.
 - **Measured:** verified and claimed completion side by side, and zero
   unsafe actions on a safety test set with booby-trapped files.
 

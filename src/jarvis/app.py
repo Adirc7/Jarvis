@@ -1652,6 +1652,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 "board": bool(self.info is not None and self.info.board),
                 "lesson": self._lesson_snapshot(), "mood": self._mood_for_window(),
                 "personalization": self._personalization_for_window(),
+                "turn": self.telemetry.turn_snapshot(),
                 "problem": self._problem is not None, "problem_open": self._problem is not None and self.panel == "problem"}
 
     def _mood_for_window(self) -> str:

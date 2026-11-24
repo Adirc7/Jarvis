@@ -98,6 +98,113 @@ def test_disabled_telemetry_still_produces_an_in_memory_trace():
     assert "text" not in json.dumps(turn.trace)
 
 
+def test_live_snapshot_is_strict_and_available_without_disk_logging():
+    secret = "PRIVATE_TRANSCRIPT_PATH_EXCEPTION_92af"
+    tel = Telemetry.disabled()
+    turn = tel.turn(source=secret, kind=secret)
+
+    initial = tel.turn_snapshot()
+    assert initial is not None
+    assert set(initial) == {"id", "state", "kind", "elapsed_ms", "stages"}
+    assert initial["id"] == turn.id and initial["state"] == "active"
+    assert initial["kind"] == "request" and initial["stages"] == []
+
+    turn.step(TurnStage.MODEL, status=secret, transcript=secret, path=f"C:/{secret}",
+              exception=f"ValueError: {secret}")
+    active = tel.turn_snapshot()
+    assert active is not None and active["state"] == "active"
+    assert active["stages"] == [{
+        "stage": "model", "status": "completed", "elapsed_ms": active["stages"][0]["elapsed_ms"],
+    }]
+    assert set(active["stages"][0]) == {"stage", "status", "elapsed_ms"}
+    assert secret not in json.dumps(active)
+
+    turn.finish(kind=secret, prompt=secret, error_type=secret)
+    final = tel.turn_snapshot()
+    assert final is not None and final["state"] == "completed" and final["kind"] == "request"
+    assert secret not in json.dumps(final)
+
+
+@pytest.mark.parametrize(("finish", "expected"), [
+    (lambda turn: turn.finish(kind="chat"), "completed"),
+    (lambda turn: turn.cancel("private cancellation stage"), "cancelled"),
+    (lambda turn: turn.fail("private failure stage", ValueError("private exception")), "failed"),
+])
+def test_live_snapshot_uses_only_fixed_terminal_states(finish, expected):
+    tel = Telemetry.disabled()
+    turn = tel.turn(source="keyboard")
+    turn.step(TurnStage.RECEIVED)
+    finish(turn)
+
+    snapshot = tel.turn_snapshot()
+    assert snapshot is not None
+    assert snapshot["state"] == expected
+    assert snapshot["kind"] in {"chat", "cancelled", "failed"}
+    assert "private" not in json.dumps(snapshot)
+
+
+def test_interleaved_live_turns_never_cross_link_and_active_wins_over_latest_result():
+    tel = Telemetry.disabled()
+    first = tel.turn(source="keyboard")
+    second = tel.turn(source="voice")
+    assert tel.turn_snapshot()["id"] == second.id
+
+    first.step(TurnStage.ROUTED, route="quick")
+    assert tel.turn_snapshot()["id"] == first.id
+    second.step(TurnStage.TRANSCRIBED, transcript="must stay private")
+    assert tel.turn_snapshot()["id"] == second.id
+
+    second.finish(kind="chat")
+    # The older request is still active, so it remains the truthful current request.
+    snapshot = tel.turn_snapshot()
+    assert snapshot["id"] == first.id and snapshot["state"] == "active"
+    assert [stage["stage"] for stage in snapshot["stages"]] == ["routed"]
+
+    first.cancel("cancelled later")
+    latest = tel.turn_snapshot()
+    assert latest["id"] == first.id and latest["state"] == "cancelled"
+    assert [stage["stage"] for stage in latest["stages"]] == ["routed"]
+
+
+def test_live_snapshot_bounds_repeated_stages():
+    tel = Telemetry.disabled()
+    turn = tel.turn(source="keyboard")
+    for index in range(24):
+        turn.step(TurnStage.TOOL, status="completed", private_index=index)
+
+    snapshot = tel.turn_snapshot()
+    assert snapshot is not None and len(snapshot["stages"]) == 16
+    assert all(set(stage) == {"stage", "status", "elapsed_ms"} for stage in snapshot["stages"])
+
+
+def test_deferred_turn_stays_active_through_postprocessing_until_finalize():
+    tel = Telemetry.disabled()
+    turn = tel.turn(source="keyboard")
+    turn.defer_terminal()
+    turn.finish(kind="chat")
+    assert tel.turn_snapshot()["state"] == "active"
+    turn.step(TurnStage.ARCHIVE, status="completed", private_store="do not expose")
+    active = tel.turn_snapshot()
+    assert active["state"] == "active" and active["kind"] == "chat"
+    assert active["stages"][-1]["stage"] == "archive"
+    assert "private_store" not in json.dumps(active)
+    turn.finalize()
+    assert tel.turn_snapshot()["state"] == "completed"
+
+
+def test_live_snapshot_elapsed_time_is_finite_non_negative_and_final_value_is_frozen(monkeypatch):
+    clock = iter([10.0, 10.025, 10.040, 99.0])
+    monkeypatch.setattr("jarvis.telemetry.time.perf_counter", lambda: next(clock))
+    tel = Telemetry.disabled()
+    turn = tel.turn(source="keyboard")
+    active = tel.turn_snapshot()
+    assert active["elapsed_ms"] == 25.0
+    turn.finish(kind="chat")
+    final = tel.turn_snapshot()
+    assert final["elapsed_ms"] == 40.0
+    assert tel.turn_snapshot()["elapsed_ms"] == 40.0
+
+
 def test_span_records_errors(tmp_path):
     tel = Telemetry(tmp_path / "t.jsonl")
     with pytest.raises(ValueError):

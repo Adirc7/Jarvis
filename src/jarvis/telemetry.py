@@ -30,6 +30,34 @@ from .runtime.context import TraceStep, TurnContext, TurnOutcome, TurnResult, Tu
 
 TRACE_SCHEMA = 1
 _CURRENT_TURN: ContextVar[Any] = ContextVar("jarvis_current_turn", default=None)
+_LIVE_STATES = frozenset({"active", *(outcome.value for outcome in TurnOutcome)})
+_LIVE_STAGES = frozenset(stage.value for stage in TurnStage)
+_LIVE_STATUSES = frozenset({
+    "completed", "failed", "fallback", "done", "claimed", "unconfirmed",
+    "refused", "cancelled", "disabled", "skipped",
+})
+_LIVE_STAGE_LIMIT = 16
+_LIVE_KINDS = frozenset({
+    "request", "unclassified", "built_in", "language_switch", "memory_recall",
+    "chat", "standin", "knowledge", "tool", "lesson", "lesson_control",
+    "explore", "problem", "upload", "confirm_answer", "emotion_take", "empty",
+    "unclear", "stt_error", "llm_error", "llm_unavailable", "failed", "cancelled",
+})
+
+
+def _live_label(value: Any, allowed: frozenset[str], fallback: str) -> str:
+    """Return only fixed UI vocabulary; arbitrary telemetry values never cross this boundary."""
+    label = str(value or "")
+    return label if label in allowed else fallback
+
+
+def _live_ms(value: Any) -> float:
+    """A finite, non-negative duration suitable for the local UI."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return round(number, 1) if math.isfinite(number) and number >= 0 else 0.0
 
 
 class Telemetry:
@@ -37,6 +65,10 @@ class Telemetry:
         self.path = path
         self.session_id = uuid.uuid4().hex[:8]
         self._lock = threading.Lock()
+        self._live_lock = threading.RLock()
+        self._live_sequence = 0
+        self._active_turns: dict[str, tuple[int, Turn]] = {}
+        self._latest_finalized: dict[str, Any] | None = None
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -80,6 +112,45 @@ class Telemetry:
     def turn(self, **fields: Any) -> "Turn":
         return Turn(self, fields)
 
+    def _turn_started(self, turn: "Turn") -> None:
+        with self._live_lock:
+            self._live_sequence += 1
+            self._active_turns[turn.id] = (self._live_sequence, turn)
+
+    def _turn_updated(self, turn: "Turn") -> None:
+        with self._live_lock:
+            if turn.id not in self._active_turns:
+                return
+            self._live_sequence += 1
+            self._active_turns[turn.id] = (self._live_sequence, turn)
+
+    def _turn_finalized(self, turn: "Turn") -> None:
+        snapshot = turn._live_snapshot()
+        with self._live_lock:
+            self._active_turns.pop(turn.id, None)
+            self._latest_finalized = snapshot
+
+    def turn_snapshot(self) -> dict[str, Any] | None:
+        """Latest active request, otherwise the latest result, with a strict privacy allowlist.
+
+        This intentionally does not reuse ``Turn.trace``: its stage data and
+        terminal fields are useful in the local log but must never reach the
+        window state endpoint.
+        """
+        with self._live_lock:
+            active = max(self._active_turns.values(), default=None, key=lambda item: item[0])
+            if active is None:
+                snapshot = self._latest_finalized
+                return None if snapshot is None else {
+                    "id": snapshot["id"],
+                    "state": snapshot["state"],
+                    "kind": snapshot["kind"],
+                    "elapsed_ms": snapshot["elapsed_ms"],
+                    "stages": [dict(stage) for stage in snapshot["stages"]],
+                }
+            turn = active[1]
+        return turn._live_snapshot()
+
     @staticmethod
     def current_turn() -> "Turn | None":
         """The turn bound to this async context, if any."""
@@ -115,6 +186,8 @@ class Turn:
         self._defer_terminal = False
         self._terminal_written = False
         self._terminal_fields: dict[str, Any] = {}
+        self._final_elapsed_ms: float | None = None
+        self._tel._turn_started(self)
 
     @property
     def finished(self) -> bool:
@@ -175,8 +248,32 @@ class Turn:
         with self._lock:
             step = TraceStep(len(self.steps) + 1, stage, elapsed, status, dict(safe_fields))
             self.steps.append(step)
+        self._tel._turn_updated(self)
         self._tel.log("turn_stage", turn=self.id, schema=TRACE_SCHEMA, **step.as_dict())
         return step
+
+    def _live_snapshot(self) -> dict[str, Any]:
+        """Build the window projection from scratch; do not copy trace dictionaries."""
+        with self._lock:
+            result = self.result
+            state = "active" if result is None or not self._terminal_written else result.outcome.value
+            kind = result.kind if result is not None else self._fields.get("kind", "request")
+            stages = [{
+                "stage": _live_label(step.stage.value, _LIVE_STAGES, "received"),
+                "status": _live_label(step.status, _LIVE_STATUSES, "completed"),
+                "elapsed_ms": _live_ms(step.elapsed_ms),
+            } for step in self.steps[-_LIVE_STAGE_LIMIT:]]
+            elapsed = ((time.perf_counter() - self._t0) * 1000
+                       if state == "active" or self._final_elapsed_ms is None else self._final_elapsed_ms)
+            candidate = str(self.id).lower()
+            safe_id = candidate if len(candidate) == 32 and all(c in "0123456789abcdef" for c in candidate) else "unknown"
+            return {
+                "id": safe_id,
+                "state": _live_label(state, _LIVE_STATES, "failed"),
+                "kind": _live_label(kind, _LIVE_KINDS, "request"),
+                "elapsed_ms": _live_ms(elapsed),
+                "stages": stages,
+            }
 
     def finish(self, *, outcome: TurnOutcome | str | None = None,
                archiveable: bool | None = None, learnable: bool | None = None,
@@ -249,7 +346,9 @@ class Turn:
             }
             trace = dict(self.trace)
             marks = dict(self.marks)
+            self._final_elapsed_ms = duration_ms
             self._terminal_written = True
+        self._tel._turn_finalized(self)
         self._tel.log("turn_trace", **{k: v for k, v in trace.items()
                                        if k not in {"event", "session"}})
         self._tel.log("turn", turn=self.id, marks=marks, trace_version=TRACE_SCHEMA,

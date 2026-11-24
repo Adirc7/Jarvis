@@ -41,6 +41,23 @@ def test_the_page_and_the_state(view):
     assert data["state"]["mode"] == "idle" and data["history"][-1]["text"] == "open notepad"
 
 
+def test_request_trace_renderer_is_bounded_allowlisted_and_accessible(view):
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+
+    assert 'id="requestTrace"' in page and 'id="traceStages"' in page
+    assert 'role="status" aria-live="polite" aria-atomic="true"' in page
+    assert page.index('id="requestTrace"') < page.index("<h2>Actions</h2>")
+    assert "const TRACE_STAGE_LIMIT = 12;" in page
+    assert "trace.stages.slice(-TRACE_STAGE_LIMIT)" in page
+    assert "const stageLabel = TRACE_STAGE_LABELS[item.stage];" in page
+    assert "if (!stageLabel) continue;" in page
+    assert "const statusLabel = TRACE_STATUS_LABELS[item.status];" in page
+    assert "showTurnTrace(s.turn);" in page
+    assert "stagesBox.textContent = \"\";" in page
+    assert "innerHTML" not in page and "insertAdjacentHTML" not in page
+
+
 def test_only_this_computer_and_only_reading(view):
     v, _, _, _ = view
     assert get(v, "/", host="evil.example.com")[0] == 403          # a DNS-rebinding page gets nothing
@@ -100,6 +117,10 @@ async def test_the_app_sends_what_was_said(settings, monkeypatch):
                                ("jarvis", {"text": "Hello, sir.", "speaker": "Jarvis"})]
     snap = app._snapshot()
     assert snap["speaker"] == "Jarvis" and snap["mode"] == "idle" and snap["timers"] == [] and snap["news"] == []
+    trace = snap["turn"]
+    assert set(trace) == {"id", "state", "kind", "elapsed_ms", "stages"}
+    assert trace["state"] == "completed" and trace["kind"] == "chat"
+    assert all(set(stage) == {"stage", "status", "elapsed_ms"} for stage in trace["stages"])
 
 
 def test_jarvis_opens_only_its_own_pages(monkeypatch):
