@@ -274,4 +274,3 @@ class ConversationArchive:
         with self._db() as db:
             db.execute("DELETE FROM exchanges")
             # Preserve import receipts; a restart must not recover erased exchanges.
-

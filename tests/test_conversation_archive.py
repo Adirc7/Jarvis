@@ -89,4 +89,3 @@ def test_recall_is_a_dated_record_view_and_does_not_return_unrelated_topics(tmp_
     assert "2026-11-04" in found and "You:" in found and "LoRa sensors" in found
     missing = archive.recall("Our conversations about underwater robots", now=NOW)
     assert "couldn't find saved conversation" in missing and "LoRa sensors" not in missing
-
