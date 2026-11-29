@@ -1975,3 +1975,23 @@ window server: every number matches SymPy, every button reaches Jarvis.
   "window eke pennanna", "visualize karala pennanna", "ඇනිමේෂන් එකක්" open a
   lesson at once (not the map, weather, news, videos, MATLAB or the 3D
   explorer). docs/HOW_TO_ASK.md lists what to say.
+
+## 2026-11-28: bounded web search and selected-page reading
+
+- Added an optional Tavily Search/Extract adapter without changing the no-key
+  Bing fallback. Keyless mode is explicit and documents the provider privacy
+  boundary.
+- Jarvis keeps at most five validated public results and accepts only a stored
+  result number/title choice. A model cannot invent a destination URL.
+- Selected article text is capped and passed through the same serialized
+  untrusted-data boundary as news/research, followed by a model pass with no
+  tools. Hostile page instructions remain data.
+- Added a responsive Web results panel to the local window. It uses text nodes,
+  safe links and index-only Read controls; the kill switch clears stored
+  choices.
+- 30 Nov hardening: provider titles stay out of trusted model history and the
+  searchable archive; pending results raise desktop actions to the untrusted
+  safety path; unrelated commands cannot be captured by hostile title words;
+  and post-stop provider results are discarded. Read buttons resolve their
+  stored index even when model tools are off. The expanded focused suite passed
+  255 tests; the complete suite passed 1,130 tests with 18 hardware/model skips.

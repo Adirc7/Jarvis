@@ -84,6 +84,11 @@ Measurements: [docs/RESULTS.md](docs/RESULTS.md).
   only moves files to Jarvis's recycle folder. Logged in `logs/actions-*.jsonl`.
 - **YouTube and Bing in any words**: "pull up YouTube", "lofi sindu tikak
   danna", "play the anime one".
+- **Bounded public web reading (optional)**: with a `TAVILY_API_KEY`, a Bing
+  search also gives Jarvis up to five validated results. Choose one by number
+  and Jarvis summarizes the selected source through a no-tools, untrusted-data
+  pass. With no key, the existing Bing-only behavior is unchanged; keyless
+  provider access must be enabled explicitly in settings.
 - **The news, with its own take**: "what's the latest news in Sri Lanka?",
   "any space news today?", "show me the news map". The latest headlines
   (GDELT worldwide, Ada Derana, EconomyNext, Daily News, BBC), briefed with

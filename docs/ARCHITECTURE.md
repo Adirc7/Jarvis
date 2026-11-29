@@ -326,6 +326,36 @@ flowchart LR
 - **Measured:** verified and claimed completion side by side, and zero
   unsafe actions on a safety test set with booby-trapped files.
 
+### Public web search and read boundary (built first slice)
+
+The browser display and Jarvis's readable data are separate. A Bing search may
+open for the user, while an optional Tavily adapter returns a bounded list for
+Jarvis. With no Tavily key and no explicit keyless opt-in, Jarvis keeps the old
+Bing-only behavior.
+
+```text
+query -> Tavily Search -> validate/cap five public results -> store locally
+      -> user selects result number -> Tavily Extract of that stored URL
+      -> cap article -> serialized untrusted user data -> answer with no tools
+```
+
+- Search results are selected by local index, never by a URL from the model or
+  page. Public URL validation rejects credentials, unusual ports, localhost,
+  private/link-local addresses and unsafe DNS answers.
+- The selected page's title, source, URL and text remain data. They never enter
+  the system role, and the grounding pass receives no computer tools.
+- Result titles may be spoken and shown locally, but only a fixed result-count
+  marker enters assistant history; the raw list is not conversation-archived.
+  Stored results also put any proposed desktop action on the untrusted path.
+- Telemetry records fixed tool labels, source host and character counts, not
+  the query, article body, credential or full URL.
+- The local window renders at most five results with `textContent`; its Read
+  control sends only an index. Cancellation, expiry and the kill switch clear
+  active result choices, including results returned after a stop was pressed.
+- Both keyed and explicit keyless modes disclose the query and selected public
+  URL to Tavily. Provider extraction is not proof of robots, paywall,
+  copyright or publisher-terms compliance.
+
 ## 10. Skills
 
 Each skill is `skills/<name>/SKILL.md` (when to use it, how to behave, which

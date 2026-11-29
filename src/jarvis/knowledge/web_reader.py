@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import ipaddress
+import json
 import re
 import socket
 import time
@@ -32,6 +33,11 @@ MAX_SOURCE_CHARS = 100
 MAX_SNIPPET_CHARS = 320
 MAX_ARTICLE_CHARS = 12_000
 DEFAULT_MAX_BYTES = 1_000_000
+MAX_SEARCH_RESPONSE_BYTES = 1_000_000
+MAX_EXTRACT_RESPONSE_BYTES = 1_000_000
+MAX_SEARCH_QUERY_CHARS = 300
+TAVILY_SEARCH_URL = "https://api.tavily.com/search"
+TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
 _REDIRECTS = {301, 302, 303, 307, 308}
 _ALLOWED_TYPES = {"text/html", "text/plain"}
 _IGNORED_TAGS = {"script", "style", "noscript", "nav", "header", "footer", "aside", "svg", "form"}
@@ -80,6 +86,14 @@ class ReadTimedOut(WebReadError):
 
 
 class FetchFailed(WebReadError):
+    pass
+
+
+class SearchFailed(WebReadError):
+    pass
+
+
+class ExtractFailed(WebReadError):
     pass
 
 
@@ -274,6 +288,220 @@ def _system_open(request: urllib.request.Request, timeout: float):
         return exc  # HTTPError carries the redirect/error status and headers.
 
 
+def tavily_search(query: str, *, key: str = "", keyless: bool = False,
+                   opener: Opener = _system_open, resolver: Resolver = _system_resolver,
+                   timeout_s: float = 8.0) -> list[SearchResult]:
+    """Return up to five validated Tavily results.
+
+    Keyless access is never implicit: callers must opt in explicitly.  Failures
+    use fixed codes so a query, credential or provider response cannot leak into
+    logs or user-visible diagnostics.
+    """
+    words = _plain(query, MAX_SEARCH_QUERY_CHARS)
+    secret = str(key or "").strip()
+    if not words:
+        raise SearchFailed("search_query_empty")
+    if timeout_s <= 0:
+        raise ValueError("search timeout must be positive")
+    if not secret and not keyless:
+        raise SearchFailed("search_not_configured")
+    if secret and re.fullmatch(r"[\x20-\x7e]{1,512}", secret) is None:
+        raise SearchFailed("search_invalid_configuration")
+
+    payload = json.dumps({
+        "query": words,
+        "search_depth": "basic",
+        "chunks_per_source": 1,
+        "max_results": 5,
+        "topic": "general",
+        "include_answer": False,
+        "include_raw_content": False,
+        "include_images": False,
+        "safe_search": True,
+    }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if secret:
+        headers["Authorization"] = f"Bearer {secret}"
+    else:
+        headers["X-Tavily-Access-Mode"] = "keyless"
+    request = urllib.request.Request(TAVILY_SEARCH_URL, data=payload, headers=headers, method="POST")
+
+    response = None
+    try:
+        try:
+            response = opener(request, float(timeout_s))
+        except (OSError, TimeoutError, urllib.error.URLError, ValueError):
+            raise SearchFailed("search_open_failed") from None
+        try:
+            status = SafeWebReader._status(response)
+        except FetchFailed:
+            raise SearchFailed("search_invalid_response") from None
+        if not 200 <= status < 300:
+            raise SearchFailed("search_http_error")
+        content_type = SafeWebReader._header(response, "Content-Type").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise SearchFailed("search_content_type_rejected")
+        length = SafeWebReader._header(response, "Content-Length")
+        if length:
+            try:
+                declared = int(length)
+            except ValueError:
+                raise SearchFailed("search_invalid_response") from None
+            if declared < 0 or declared > MAX_SEARCH_RESPONSE_BYTES:
+                raise SearchFailed("search_response_too_large")
+        try:
+            raw = response.read(MAX_SEARCH_RESPONSE_BYTES + 1)
+        except (OSError, TimeoutError, urllib.error.URLError):
+            raise SearchFailed("search_read_failed") from None
+        if not isinstance(raw, bytes):
+            raise SearchFailed("search_invalid_response")
+        if len(raw) > MAX_SEARCH_RESPONSE_BYTES:
+            raise SearchFailed("search_response_too_large")
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            raise SearchFailed("search_invalid_json") from None
+        items = decoded.get("results") if isinstance(decoded, dict) else None
+        if not isinstance(items, list):
+            raise SearchFailed("search_invalid_response")
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+
+    results: list[SearchResult] = []
+    seen: set[str] = set()
+    # The request asks for five.  Bound validation work too if a malformed
+    # provider response ignores that limit.
+    for item in items[:5]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            url = validate_public_url(item.get("url"), resolver)
+        except AddressRejected:
+            continue
+        if url in seen:
+            continue
+        host = urllib.parse.urlsplit(url).hostname or ""
+        try:
+            result = SearchResult(item.get("title"), url, host, item.get("content"))
+        except AddressRejected:
+            continue
+        seen.add(url)
+        results.append(result)
+        if len(results) == 5:
+            break
+    return results
+
+
+def extract_tavily(result: SearchResult, *, key: str = "", keyless: bool = False,
+                    query: str = "", opener: Opener = _system_open,
+                    resolver: Resolver = _system_resolver, timeout_s: float = 12.0) -> Article:
+    """Extract one stored Tavily search result as bounded untrusted article data.
+
+    The selected URL comes only from ``SearchResult`` and the provider response
+    must identify the same canonical public URL.  Keyless access is explicit.
+    """
+    if not isinstance(result, SearchResult):
+        raise ExtractFailed("extract_invalid_result")
+    selected_url = validate_public_url(result.url, resolver)
+    secret = str(key or "").strip()
+    if timeout_s <= 0:
+        raise ValueError("extract timeout must be positive")
+    if not secret and not keyless:
+        raise ExtractFailed("extract_not_configured")
+    if secret and re.fullmatch(r"[\x20-\x7e]{1,512}", secret) is None:
+        raise ExtractFailed("extract_invalid_configuration")
+    focus = _plain(query, MAX_SEARCH_QUERY_CHARS)
+    body: dict[str, object] = {
+        "urls": [selected_url],
+        "extract_depth": "basic",
+        "format": "text",
+        "include_images": False,
+        "include_favicon": False,
+        "include_published_date": False,
+        "include_usage": False,
+        "timeout": 8,
+    }
+    if focus:
+        body["query"] = focus
+        body["chunks_per_source"] = 3
+    payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if secret:
+        headers["Authorization"] = f"Bearer {secret}"
+    else:
+        headers["X-Tavily-Access-Mode"] = "keyless"
+    request = urllib.request.Request(TAVILY_EXTRACT_URL, data=payload, headers=headers, method="POST")
+
+    response = None
+    try:
+        try:
+            response = opener(request, float(timeout_s))
+        except (OSError, TimeoutError, urllib.error.URLError, ValueError):
+            raise ExtractFailed("extract_open_failed") from None
+        try:
+            status = SafeWebReader._status(response)
+        except FetchFailed:
+            raise ExtractFailed("extract_invalid_response") from None
+        if not 200 <= status < 300:
+            raise ExtractFailed("extract_http_error")
+        content_type = SafeWebReader._header(response, "Content-Type").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise ExtractFailed("extract_content_type_rejected")
+        length = SafeWebReader._header(response, "Content-Length")
+        if length:
+            try:
+                declared = int(length)
+            except ValueError:
+                raise ExtractFailed("extract_invalid_response") from None
+            if declared < 0 or declared > MAX_EXTRACT_RESPONSE_BYTES:
+                raise ExtractFailed("extract_response_too_large")
+        try:
+            raw = response.read(MAX_EXTRACT_RESPONSE_BYTES + 1)
+        except (OSError, TimeoutError, urllib.error.URLError):
+            raise ExtractFailed("extract_read_failed") from None
+        if not isinstance(raw, bytes):
+            raise ExtractFailed("extract_invalid_response")
+        if len(raw) > MAX_EXTRACT_RESPONSE_BYTES:
+            raise ExtractFailed("extract_response_too_large")
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            raise ExtractFailed("extract_invalid_json") from None
+        items = decoded.get("results") if isinstance(decoded, dict) else None
+        if not isinstance(items, list):
+            raise ExtractFailed("extract_invalid_response")
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+
+    for item in items[:5]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            returned_url = validate_public_url(item.get("url"), resolver)
+        except AddressRejected:
+            continue
+        if returned_url != selected_url:
+            continue
+        content = item.get("raw_content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        source = urllib.parse.urlsplit(selected_url).hostname or result.source
+        return Article(result.title, selected_url, source, content[:MAX_ARTICLE_CHARS])
+    raise ExtractFailed("extract_no_matching_result")
+
+
 class SafeWebReader:
     """Read one stored search result after DNS, redirect, robots and size checks."""
 
@@ -402,7 +630,8 @@ class SafeWebReader:
 
 
 __all__ = [
-    "AddressRejected", "Article", "ContentRejected", "FetchFailed", "PageTooLarge",
+    "AddressRejected", "Article", "ContentRejected", "ExtractFailed", "FetchFailed", "PageTooLarge",
     "ReadCancelled", "ReadTimedOut", "RedirectRejected", "RobotsDenied", "SafeWebReader",
-    "SearchResult", "WebReadError", "extract_page", "validate_public_url",
+    "SearchFailed", "SearchResult", "WebReadError", "extract_page", "extract_tavily", "tavily_search",
+    "validate_public_url",
 ]

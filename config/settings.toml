@@ -225,6 +225,10 @@ facing_sign = 1
 # "go back". Only bing.com and youtube.com. YouTube titles need a free
 # YOUTUBE_API_KEY in .env; without it Jarvis opens the results page.
 web = true
+# Optional search-and-read provider. A TAVILY_API_KEY enables it automatically.
+# Keyless mode is deliberately opt-in: both modes send the search query and the
+# selected public result URL to Tavily; keyless access has a separate unpublished rate limit.
+web_keyless_search = false
 # PC tools (src/jarvis/tools/desktop.py), every call through the safety gate
 # (tools/gate.py): open a program from a fixed list, volume, screenshot,
 # timer, notes, and moving a file to Jarvis's recycle folder (only after a

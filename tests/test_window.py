@@ -58,6 +58,19 @@ def test_request_trace_renderer_is_bounded_allowlisted_and_accessible(view):
     assert "innerHTML" not in page and "insertAdjacentHTML" not in page
 
 
+def test_web_results_renderer_is_bounded_safe_and_uses_index_selection(view):
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+
+    assert 'id="webResultsSection"' in page and 'id="webResults"' in page
+    assert "s.web_results) ? s.web_results.slice(0, 5)" in page
+    assert 'title.rel = "noopener noreferrer"' in page
+    assert "const phrase = `read result ${i + 1}`;" in page
+    assert "sendText(phrase)" in page and "read result ${i + 1}`" in page
+    assert 'webResults.textContent = "";' in page
+    assert "innerHTML" not in page and "insertAdjacentHTML" not in page
+
+
 def test_only_this_computer_and_only_reading(view):
     v, _, _, _ = view
     assert get(v, "/", host="evil.example.com")[0] == 403          # a DNS-rebinding page gets nothing
@@ -121,6 +134,24 @@ async def test_the_app_sends_what_was_said(settings, monkeypatch):
     assert set(trace) == {"id", "state", "kind", "elapsed_ms", "stages"}
     assert trace["state"] == "completed" and trace["kind"] == "chat"
     assert all(set(stage) == {"stage", "status", "elapsed_ms"} for stage in trace["stages"])
+
+
+def test_snapshot_exposes_at_most_five_bounded_web_results(settings):
+    from jarvis.knowledge.web_reader import SearchResult
+    from jarvis.tools.web import WebTools
+
+    results = [SearchResult(f"Result {n}", f"https://site{n}.example/story", f"site{n}.example", "Snippet")
+               for n in range(6)]
+    app = App(settings, Telemetry.disabled(), out=lambda *a, **k: None,
+              web=WebTools(opener=lambda _url: None, listed_web=results))
+
+    snapshot = app._snapshot()
+
+    assert len(snapshot["web_results"]) == 5
+    assert snapshot["web_results"][0] == {
+        "title": "Result 0", "url": "https://site0.example/story",
+        "source": "site0.example", "snippet": "Snippet",
+    }
 
 
 def test_jarvis_opens_only_its_own_pages(monkeypatch):
