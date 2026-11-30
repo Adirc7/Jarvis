@@ -1,12 +1,9 @@
-"""A narrow, SSRF-resistant reader for user-selected public web pages.
+"""Bounded Tavily search/extract adapters for selected public web results.
 
-This module is deliberately separate from :mod:`jarvis.knowledge.fetch`.
-The latter talks to service URLs chosen by Jarvis; this reader is for an
-arbitrary result returned by a search provider, so every destination and
-redirect is resolved and checked before it is opened.
-
-The caller owns the search-result list and passes the selected ``SearchResult``
-back here.  A model should never be allowed to supply a URL directly.
+Jarvis connects only to the two fixed Tavily API endpoints.  A selected result
+URL is validated, kept as data, and sent to Tavily for extraction; this process
+never opens an arbitrary result URL directly.  The caller owns the stored
+result list, and a model must never be allowed to supply a URL.
 """
 
 from __future__ import annotations
@@ -16,13 +13,11 @@ import ipaddress
 import json
 import re
 import socket
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from html.parser import HTMLParser
 from typing import Any
 
 from .fetch import USER_AGENT
@@ -32,21 +27,14 @@ MAX_TITLE_CHARS = 180
 MAX_SOURCE_CHARS = 100
 MAX_SNIPPET_CHARS = 320
 MAX_ARTICLE_CHARS = 12_000
-DEFAULT_MAX_BYTES = 1_000_000
 MAX_SEARCH_RESPONSE_BYTES = 1_000_000
 MAX_EXTRACT_RESPONSE_BYTES = 1_000_000
 MAX_SEARCH_QUERY_CHARS = 300
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
-_REDIRECTS = {301, 302, 303, 307, 308}
-_ALLOWED_TYPES = {"text/html", "text/plain"}
-_IGNORED_TAGS = {"script", "style", "noscript", "nav", "header", "footer", "aside", "svg", "form"}
-_BLOCK_TAGS = {"article", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p", "pre"}
 
 Resolver = Callable[[str], Iterable[str]]
 Opener = Callable[[urllib.request.Request, float], Any]
-RobotsPolicy = Callable[[str, str], bool]
-Cancelled = Callable[[], bool]
 
 
 class WebReadError(RuntimeError):
@@ -58,34 +46,6 @@ class WebReadError(RuntimeError):
 
 
 class AddressRejected(WebReadError):
-    pass
-
-
-class RobotsDenied(WebReadError):
-    pass
-
-
-class ContentRejected(WebReadError):
-    pass
-
-
-class PageTooLarge(WebReadError):
-    pass
-
-
-class RedirectRejected(WebReadError):
-    pass
-
-
-class ReadCancelled(WebReadError):
-    pass
-
-
-class ReadTimedOut(WebReadError):
-    pass
-
-
-class FetchFailed(WebReadError):
     pass
 
 
@@ -208,72 +168,6 @@ class Article:
         object.__setattr__(self, "text", _plain(self.text, MAX_ARTICLE_CHARS))
 
 
-class _MainText(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.ignored = 0
-        self.blocks: list[str] = []
-        self.current: list[str] | None = None
-        self.title: list[str] = []
-        self.in_title = False
-
-    def handle_starttag(self, tag: str, attrs) -> None:
-        tag = tag.lower()
-        if tag in _IGNORED_TAGS:
-            self.ignored += 1
-            return
-        if self.ignored:
-            return
-        if tag == "title":
-            self.in_title = True
-        if tag in _BLOCK_TAGS and self.current is None:
-            self.current = []
-
-    def handle_endtag(self, tag: str) -> None:
-        tag = tag.lower()
-        if tag in _IGNORED_TAGS:
-            self.ignored = max(0, self.ignored - 1)
-            return
-        if self.ignored:
-            return
-        if tag == "title":
-            self.in_title = False
-        if tag in _BLOCK_TAGS and self.current is not None:
-            text = _plain(" ".join(self.current), MAX_ARTICLE_CHARS)
-            if text:
-                self.blocks.append(text)
-            self.current = None
-
-    def handle_data(self, data: str) -> None:
-        if self.ignored:
-            return
-        if self.in_title:
-            self.title.append(data)
-        if self.current is not None:
-            self.current.append(data)
-
-    def result(self) -> tuple[str, str]:
-        if self.current:
-            text = _plain(" ".join(self.current), MAX_ARTICLE_CHARS)
-            if text:
-                self.blocks.append(text)
-            self.current = None
-        return _plain(" ".join(self.title), MAX_TITLE_CHARS), _plain("\n\n".join(self.blocks), MAX_ARTICLE_CHARS)
-
-
-def extract_page(raw: str, content_type: str) -> tuple[str, str]:
-    """Return a bounded ``(title, main text)`` pair from HTML or plain text."""
-    if content_type == "text/plain":
-        return "", _plain(raw, MAX_ARTICLE_CHARS)
-    parser = _MainText()
-    try:
-        parser.feed(raw)
-        parser.close()
-    except (AssertionError, ValueError):
-        raise ContentRejected("invalid_html") from None
-    return parser.result()
-
-
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -286,6 +180,22 @@ def _system_open(request: urllib.request.Request, timeout: float):
         return opener.open(request, timeout=timeout)
     except urllib.error.HTTPError as exc:
         return exc  # HTTPError carries the redirect/error status and headers.
+
+
+def _response_status(response: Any) -> int:
+    value = getattr(response, "status", None)
+    if value is None and hasattr(response, "getcode"):
+        value = response.getcode()
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError("missing_status") from None
+
+
+def _response_header(response: Any, name: str) -> str:
+    headers = getattr(response, "headers", {})
+    value = headers.get(name, "") if hasattr(headers, "get") else ""
+    return str(value or "")
 
 
 def tavily_search(query: str, *, key: str = "", keyless: bool = False,
@@ -337,15 +247,15 @@ def tavily_search(query: str, *, key: str = "", keyless: bool = False,
         except (OSError, TimeoutError, urllib.error.URLError, ValueError):
             raise SearchFailed("search_open_failed") from None
         try:
-            status = SafeWebReader._status(response)
-        except FetchFailed:
+            status = _response_status(response)
+        except ValueError:
             raise SearchFailed("search_invalid_response") from None
         if not 200 <= status < 300:
             raise SearchFailed("search_http_error")
-        content_type = SafeWebReader._header(response, "Content-Type").split(";", 1)[0].strip().lower()
+        content_type = _response_header(response, "Content-Type").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             raise SearchFailed("search_content_type_rejected")
-        length = SafeWebReader._header(response, "Content-Length")
+        length = _response_header(response, "Content-Length")
         if length:
             try:
                 declared = int(length)
@@ -449,15 +359,15 @@ def extract_tavily(result: SearchResult, *, key: str = "", keyless: bool = False
         except (OSError, TimeoutError, urllib.error.URLError, ValueError):
             raise ExtractFailed("extract_open_failed") from None
         try:
-            status = SafeWebReader._status(response)
-        except FetchFailed:
+            status = _response_status(response)
+        except ValueError:
             raise ExtractFailed("extract_invalid_response") from None
         if not 200 <= status < 300:
             raise ExtractFailed("extract_http_error")
-        content_type = SafeWebReader._header(response, "Content-Type").split(";", 1)[0].strip().lower()
+        content_type = _response_header(response, "Content-Type").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             raise ExtractFailed("extract_content_type_rejected")
-        length = SafeWebReader._header(response, "Content-Length")
+        length = _response_header(response, "Content-Length")
         if length:
             try:
                 declared = int(length)
@@ -502,136 +412,7 @@ def extract_tavily(result: SearchResult, *, key: str = "", keyless: bool = False
     raise ExtractFailed("extract_no_matching_result")
 
 
-class SafeWebReader:
-    """Read one stored search result after DNS, redirect, robots and size checks."""
-
-    def __init__(self, *, resolver: Resolver = _system_resolver, opener: Opener = _system_open,
-                 robots: RobotsPolicy, timeout_s: float = 8.0, total_s: float = 15.0,
-                 max_bytes: int = DEFAULT_MAX_BYTES, max_redirects: int = 3,
-                 clock: Callable[[], float] = time.monotonic):
-        if timeout_s <= 0 or total_s <= 0 or max_bytes <= 0 or max_redirects < 0:
-            raise ValueError("reader limits must be positive")
-        self.resolver = resolver
-        self.opener = opener
-        self.robots = robots
-        self.timeout_s = float(timeout_s)
-        self.total_s = float(total_s)
-        self.max_bytes = int(max_bytes)
-        self.max_redirects = int(max_redirects)
-        self.clock = clock
-
-    def _remaining(self, deadline: float, cancelled: Cancelled) -> float:
-        if cancelled():
-            raise ReadCancelled("cancelled")
-        left = deadline - self.clock()
-        if left <= 0:
-            raise ReadTimedOut("deadline_exceeded")
-        return min(self.timeout_s, left)
-
-    @staticmethod
-    def _status(response: Any) -> int:
-        value = getattr(response, "status", None)
-        if value is None and hasattr(response, "getcode"):
-            value = response.getcode()
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            raise FetchFailed("missing_status") from None
-
-    @staticmethod
-    def _header(response: Any, name: str) -> str:
-        headers = getattr(response, "headers", {})
-        value = headers.get(name, "") if hasattr(headers, "get") else ""
-        return str(value or "")
-
-    def _read_body(self, response: Any, deadline: float, cancelled: Cancelled) -> bytes:
-        length = self._header(response, "Content-Length")
-        if length:
-            try:
-                declared = int(length)
-            except ValueError:
-                raise ContentRejected("invalid_content_length") from None
-            if declared < 0 or declared > self.max_bytes:
-                raise PageTooLarge("page_too_large")
-        chunks: list[bytes] = []
-        size = 0
-        while True:
-            self._remaining(deadline, cancelled)
-            try:
-                chunk = response.read(min(65_536, self.max_bytes + 1 - size))
-            except (OSError, TimeoutError, urllib.error.URLError):
-                raise FetchFailed("read_failed") from None
-            if not chunk:
-                break
-            if not isinstance(chunk, bytes):
-                raise FetchFailed("invalid_response")
-            chunks.append(chunk)
-            size += len(chunk)
-            if size > self.max_bytes:
-                raise PageTooLarge("page_too_large")
-        return b"".join(chunks)
-
-    def read(self, result: SearchResult, *, cancelled: Cancelled = lambda: False) -> Article:
-        deadline = self.clock() + self.total_s
-        url = result.url
-        response = None
-        for hop in range(self.max_redirects + 1):
-            self._remaining(deadline, cancelled)
-            url = validate_public_url(url, self.resolver)
-            try:
-                allowed = bool(self.robots(url, USER_AGENT))
-            except Exception:
-                raise RobotsDenied("robots_check_failed") from None
-            if not allowed:
-                raise RobotsDenied("robots_denied")
-            request = urllib.request.Request(url, headers={
-                "User-Agent": USER_AGENT,
-                "Accept": "text/html,text/plain;q=0.9",
-                "Cache-Control": "no-cache",
-            })
-            try:
-                response = self.opener(request, self._remaining(deadline, cancelled))
-            except (OSError, TimeoutError, urllib.error.URLError, ValueError):
-                raise FetchFailed("open_failed") from None
-            try:
-                status = self._status(response)
-                if status in _REDIRECTS:
-                    location = self._header(response, "Location")
-                    if not location:
-                        raise RedirectRejected("redirect_without_location")
-                    if hop >= self.max_redirects:
-                        raise RedirectRejected("too_many_redirects")
-                    url = urllib.parse.urljoin(url, location)
-                    continue
-                if not 200 <= status < 300:
-                    raise FetchFailed("http_error")
-                content_type = self._header(response, "Content-Type").split(";", 1)[0].strip().lower()
-                if content_type not in _ALLOWED_TYPES:
-                    raise ContentRejected("content_type_rejected")
-                body = self._read_body(response, deadline, cancelled)
-                charset_match = re.search(r"charset\s*=\s*['\"]?([^;\s'\"]+)",
-                                          self._header(response, "Content-Type"), re.IGNORECASE)
-                charset = charset_match.group(1) if charset_match else "utf-8"
-                try:
-                    page = body.decode(charset, errors="replace")
-                except LookupError:
-                    page = body.decode("utf-8", errors="replace")
-                title, text = extract_page(page, content_type)
-                if not text:
-                    raise ContentRejected("no_readable_text")
-                host = urllib.parse.urlsplit(url).hostname or result.source
-                return Article(title or result.title, url, host, text)
-            finally:
-                close = getattr(response, "close", None)
-                if callable(close):
-                    close()
-                response = None
-        raise RedirectRejected("too_many_redirects")
-
-
 __all__ = [
-    "AddressRejected", "Article", "ContentRejected", "ExtractFailed", "FetchFailed", "PageTooLarge",
-    "ReadCancelled", "ReadTimedOut", "RedirectRejected", "RobotsDenied", "SafeWebReader",
-    "SearchFailed", "SearchResult", "WebReadError", "extract_page", "extract_tavily", "tavily_search",
-    "validate_public_url",
+    "AddressRejected", "Article", "ExtractFailed", "SearchFailed", "SearchResult", "WebReadError",
+    "extract_tavily", "tavily_search", "validate_public_url",
 ]

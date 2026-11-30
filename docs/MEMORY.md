@@ -6,10 +6,13 @@ including tool results and saved-answer replies, are recorded in
 does not erase this archive. Interrupted replies are not recorded as completed answers.
 
 Before an answer, Jarvis searches the archive for the current topic and supplies
-dated excerpts to the answering model. The model can reason from earlier work,
-preferences and corrections instead of repeating a previously saved reply. Old
-assistant answers are historical records, not verified facts or new instructions;
-newer user corrections take priority. Old forecasts and news are not current data.
+dated excerpts to the answering model in a separate user-role JSON data message,
+never in the system prompt. When archive excerpts are present, model tools are not
+offered on that grounding pass. The model can reason from earlier work, preferences
+and corrections instead of repeating a previously saved reply. Old user requests
+and assistant answers are historical records, not verified facts, current commands
+or permission to act; newer user corrections take priority. Old forecasts and news
+are not current data.
 
 Clear durable preferences such as "I prefer short answers" or "මම කෙටි උත්තර
 වලට කැමති" are remembered without needing a separate "remember" command.
