@@ -18,12 +18,30 @@ body[data-speaker="Friday"] { --accent:var(--teal); }
 * { box-sizing:border-box; }
 html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
              font-family:"Segoe UI", "Iskoola Pota", "Nirmala UI", system-ui, sans-serif; }
-header { display:flex; align-items:center; gap:14px; padding:12px 20px; border-bottom:1px solid var(--line); }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:12px 20px;
+         border-bottom:1px solid var(--line); position:relative; z-index:10; }
 header h1 { margin:0; font-size:18px; font-weight:500; letter-spacing:6px; color:var(--accent); }
-.pill { font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:3px 10px; }
+.pill { font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:3px 10px;
+        white-space:nowrap; }
 .pill b { color:var(--text); font-weight:500; }
+#learningDetails { position:static; }
+#learningDetails > summary { cursor:pointer; list-style:none; }
+#learningDetails > summary::-webkit-details-marker { display:none; }
+#learningDetails > summary::after { content:" ▾"; color:var(--muted); }
+#learningDetails[open] > summary { border-color:var(--cyan); }
+#learningDetails > summary:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
+#learningDetails[data-source="neural"] > summary b, #learningDetails[data-source="mixed"] > summary b { color:var(--teal); }
+#learningPanel { position:absolute; right:12px; top:calc(100% + 4px); width:min(410px, calc(100vw - 24px));
+  max-height:min(70vh, 520px); overflow:auto; padding:14px 16px; border:1px solid #1c4766; border-radius:10px;
+  background:var(--panel); box-shadow:0 10px 30px #0009; font-size:13px; line-height:1.45; }
+#learningPanel h2 { margin:0 0 8px; font-size:14px; font-weight:500; color:var(--cyan); }
+#learningPanel p { margin:8px 0; }
+#learningPanel .learning-meta { color:var(--muted); font-size:12px; }
+#learningPanel ul { margin:8px 0; padding-left:20px; }
+#learningPanel li { margin:6px 0; }
+#learningPanel .learning-error { color:var(--amber); }
 #link { margin-left:auto; }
-main { display:grid; grid-template-columns:minmax(0,1fr) 360px; height:calc(100% - 53px); }
+main { display:grid; grid-template-columns:minmax(0,1fr) 360px; height:calc(100% - var(--header-height, 53px)); }
 .stage { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; min-width:0;
          position:relative; }
 #panel { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--bg); z-index:5; }
@@ -74,6 +92,14 @@ body.dragging::after { content:"Drop a photo or PDF of a problem"; position:fixe
 #lessonStage .diagram { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
   padding:16px; overflow:auto; }
 #lessonStage .diagram svg { width:100%; max-width:860px !important; max-height:100%; height:auto; }
+#lessonStage .summarydiagram { flex-direction:column; gap:16px; }
+#lessonStage .summarytopic, #lessonStage .summarydetail { max-width:90%; padding:14px 20px; border:1px solid var(--line);
+  border-radius:10px; color:var(--text); overflow-wrap:anywhere; text-align:center; }
+#lessonStage .summarytopic { color:var(--cyan); }
+#lessonStage .summarydetail { max-width:min(760px,90%); }
+#lessonStage .summarydiagram svg { flex:none; width:28px; height:38px; }
+#lessonStage .summarynote { max-width:90%; font-size:12px; color:var(--muted); text-align:center; }
+#lessonStage .sketchfailure { color:var(--amber); padding:20px; text-align:center; }
 #lessonStage .raw { color:var(--cyan); font-family:Consolas, monospace; white-space:pre-wrap; }
 #lessonStage .picture { position:absolute; inset:0; margin:0; display:flex; flex-direction:column; align-items:center;
   justify-content:center; gap:6px; padding:12px; }
@@ -135,8 +161,30 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
 .item { font-size:13px; line-height:1.4; margin:6px 0; padding-bottom:6px; border-bottom:1px solid #0e2235; }
 .item .meta { color:var(--muted); font-size:11px; }
 .item a { color:var(--text); text-decoration:none; } .item a:hover { color:var(--cyan); }
+.web-result { padding:8px 0 10px; }
+.web-result .snippet { margin-top:3px; color:var(--muted); font-size:11px; }
+.read-result { margin-top:6px; padding:4px 9px; border:1px solid var(--line); border-radius:6px;
+  color:var(--cyan); background:#07111d; font:inherit; font-size:11px; cursor:pointer; }
+.read-result:hover, .read-result:focus-visible { border-color:var(--cyan); outline:none; box-shadow:0 0 0 2px #00e5ff22; }
+.read-result:disabled { cursor:wait; opacity:.55; }
 .ok { color:var(--green); } .ask { color:var(--amber); } .no { color:var(--red); }
 .empty { color:var(--muted); font-size:12px; }
+.trace-card { min-width:0; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:#050d17; }
+.trace-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.trace-state { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; font-weight:500;
+  letter-spacing:1px; text-transform:uppercase; }
+.trace-state::before { content:""; width:7px; height:7px; flex:0 0 auto; border-radius:50%; background:currentColor; }
+.trace-state[data-state="active"] { color:var(--cyan); }
+.trace-state[data-state="completed"] { color:var(--green); }
+.trace-state[data-state="cancelled"] { color:var(--amber); }
+.trace-state[data-state="failed"] { color:var(--red); }
+.trace-id { min-width:0; overflow:hidden; color:var(--muted); font:11px/1.2 Consolas, "Cascadia Mono", monospace;
+  white-space:nowrap; text-overflow:ellipsis; }
+.trace-stages { list-style:none; margin:7px 0 0; padding:0; }
+.trace-step { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:5px 8px;
+  min-width:0; padding:4px 0; border-top:1px solid #0e2235; font-size:12px; }
+.trace-step-name { min-width:0; overflow:hidden; color:var(--text); white-space:nowrap; text-overflow:ellipsis; }
+.trace-step-meta { color:var(--muted); font-size:10px; white-space:nowrap; }
 #mapBtn, #boardBtn, #lessonBtn { display:inline-block; margin-top:6px; font-size:12px; color:var(--bg); background:var(--cyan);
           border-radius:6px; padding:5px 10px; text-decoration:none; }
 #mapBtn[hidden], #boardBtn[hidden], #lessonBtn[hidden], #problemBtn[hidden] { display:none; }
@@ -151,6 +199,20 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
   <h1 id="name">JARVIS</h1>
   <span class="pill">language <b id="lang">-</b></span>
   <span class="pill">model <b id="model">-</b></span>
+  <details id="learningDetails" data-source="none">
+    <summary class="pill" id="learningSummary" aria-controls="learningPanel" title="Show preference guidance for the latest model request">prefs <b id="learningBadge" aria-live="polite">unavailable</b></summary>
+    <div id="learningPanel">
+      <h2>Preference guidance</h2>
+      <p id="learningUsage">Waiting for preference status from Jarvis.</p>
+      <p class="learning-meta">This shows guidance supplied to a model request. It does not prove the reply followed it.</p>
+      <ul id="learningApplied" hidden></ul>
+      <p class="learning-meta" id="learningStages" hidden></p>
+      <p id="learningNeural" hidden></p>
+      <p class="learning-meta" id="learningSnapshot" hidden></p>
+      <p id="learningTraining" hidden></p>
+      <p class="learning-error" id="learningError" hidden></p>
+    </div>
+  </details>
   <span class="pill" id="pcPill" hidden>pc <b id="pc">-</b></span>
   <span class="pill" id="moodPill" hidden title="What the emotion model heard: a guess">sounds <b id="mood">-</b></span>
   <span class="pill" id="link">live</span>
@@ -195,8 +257,22 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
   </section>
   <aside>
     <h2>Conversation</h2><div id="talk"><div class="empty">Nothing yet.</div></div>
+    <section id="requestTrace" aria-labelledby="requestTraceTitle">
+      <h2 id="requestTraceTitle">Request trace</h2>
+      <div class="trace-card">
+        <div class="trace-head" role="status" aria-live="polite" aria-atomic="true">
+          <span id="traceState" class="trace-state">No request</span><span id="traceId" class="trace-id"></span>
+        </div>
+        <ol id="traceStages" class="trace-stages" aria-label="Request stages">
+          <li class="empty">No request stages yet.</li>
+        </ol>
+      </div>
+    </section>
     <h2>Actions</h2><div id="actions"><div class="empty">No actions yet.</div></div>
     <h2>Timers</h2><div id="timers"><div class="empty">No timers.</div></div>
+    <section id="webResultsSection" aria-labelledby="webResultsTitle" hidden>
+      <h2 id="webResultsTitle">Web results</h2><div id="webResults"></div>
+    </section>
     <h2>Latest news</h2><div id="news"><div class="empty">Ask "what's the news today?"</div></div>
     <a id="mapBtn" href="/map" target="_blank" rel="noopener" hidden>Open the latest map</a>
     <a id="boardBtn" href="#" hidden>Open the board</a>
@@ -210,10 +286,93 @@ const $ = id => document.getElementById(id);
 const TOKEN = "__JARVIS_TOKEN__";
 const LABELS = { idle: "idle", listening: "listening...", thinking: "thinking...", speaking: "speaking",
                  paused: "paused", gesture: "gesture mode" };
+const TRACE_STATE_LABELS = Object.freeze({ active:"Active", completed:"Completed", cancelled:"Cancelled", failed:"Failed" });
+const TRACE_STAGE_LABELS = Object.freeze({ received:"Received", transcribed:"Transcribed", language:"Language",
+  memory:"Memory", routed:"Routed", model:"Model", tool:"Tool", output:"Output", archive:"Archive" });
+const TRACE_STATUS_LABELS = Object.freeze({ completed:"Done", done:"Done", claimed:"Reported", unconfirmed:"Unverified",
+  failed:"Failed", refused:"Refused", cancelled:"Cancelled", fallback:"Fallback", disabled:"Off", skipped:"Skipped" });
+const TRACE_STAGE_LIMIT = 12;
 const safeUrl = u => /^https?:\/\//i.test(String(u || "")) ? u : null;
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text; return e; }
+
+// The header can wrap without covering the stage or losing the guidance panel.
+function fitHeader() {
+  const header = document.querySelector("header"), height = header.getBoundingClientRect().height;
+  document.documentElement.style.setProperty("--header-height", `${height}px`);
+  $("learningPanel").style.maxHeight = `${Math.max(60, window.innerHeight - height - 16)}px`;
+}
+if (window.ResizeObserver) new ResizeObserver(fitHeader).observe(document.querySelector("header"));
+window.addEventListener("resize", fitHeader);
+$("learningDetails").addEventListener("toggle", fitHeader);
+document.addEventListener("click", event => {
+  if (!$("learningDetails").contains(event.target)) $("learningDetails").open = false;
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && $("learningDetails").open) {
+    $("learningDetails").open = false; $("learningSummary").focus();
+  }
+});
+fitHeader();
+
+let lastLearningSignature = "";
+function showLearning(p) {
+  const signature = JSON.stringify(p || null);
+  if (signature === lastLearningSignature) return;
+  lastLearningSignature = signature;
+  const available = !!(p && typeof p === "object" && typeof p.enabled === "boolean");
+  const enabled = available && p.enabled === true;
+  const usage = enabled && p.usage && typeof p.usage === "object" ? p.usage : {};
+  const phase = usage.phase || "waiting", source = ["saved", "neural", "mixed"].includes(usage.source) ? usage.source : "none";
+  const supplied = usage.supplied === true && !["waiting", "cancelled", "bypassed"].includes(phase);
+  const labels = { saved:"saved", neural:"neural", mixed:"saved + neural", none:"not used" };
+  const badge = !available ? "unavailable" : !enabled ? "off" : phase === "waiting" ? "waiting" : supplied ? labels[source] : "not used";
+  if ($("learningBadge").textContent !== badge) $("learningBadge").textContent = badge;
+  $("learningSummary").setAttribute("aria-label", `Preference guidance: ${badge}. Show details.`);
+  $("learningDetails").dataset.source = supplied ? source : "none";
+  let explanation = !available ? "Preference status is not available from this Jarvis session. Restart Jarvis to load the current interface." :
+    !enabled ? "The local preference learner is off." : phase === "waiting" ? "Waiting for a model request." :
+    phase === "cancelled" ? "The latest request was cancelled. Its guidance is no longer active." :
+    phase === "bypassed" ? "The latest request did not use a personalized model prompt." :
+    supplied ? ({saved:"Saved preferences were supplied to the model request.",
+                 neural:"Learned neural guidance was supplied to the model request.",
+                 mixed:"Saved preferences and learned neural guidance were supplied to the model request."}[source]
+                 || "No preference guidance was supplied to the model request.") :
+      "No preference guidance was supplied to the model request.";
+  if (enabled && usage.reason) explanation += " " + String(usage.reason);
+  $("learningUsage").textContent = explanation;
+  const applied = $("learningApplied"); applied.textContent = "";
+  if (supplied) for (const item of Array.isArray(usage.applied) ? usage.applied : []) {
+    if (!item || typeof item !== "object") continue;
+    const title = item.source === "neural" ? "Neural guidance" : "Saved preference";
+    const row = el("li", "", `${title}: ${String(item.description || item.key || "Preference")}`);
+    const evidence = [];
+    if (item.source === "neural" && Number.isFinite(item.score)) evidence.push(`model score ${item.score.toFixed(2)}`);
+    if (item.source === "neural" && Number.isFinite(item.support)) evidence.push(`${item.support} similar labelled contexts`);
+    if (evidence.length) row.append(el("div", "learning-meta", evidence.join("; ")));
+    applied.append(row);
+  }
+  applied.hidden = !applied.children.length;
+  const stageNames = { answer:"Answer", lesson:"Lesson plan", sketch:"Sketch", problem:"Worked problem" };
+  const stages = Array.isArray(usage.stages) ? usage.stages.filter(s => typeof s === "string").map(s => stageNames[s] || s) : [];
+  $("learningStages").textContent = stages.length ? "Model request stages: " + stages.join(", ") + "." : "";
+  $("learningStages").hidden = !enabled || !stages.length;
+  const inactiveReply = ["cancelled", "bypassed"].includes(phase);
+  $("learningNeural").textContent = inactiveReply ? "No neural guidance is active for this reply." : usage.neural_evaluated === true ?
+    (supplied && ["neural", "mixed"].includes(source) ? "The neural model was evaluated and supplied accepted estimates." :
+      "The neural model was evaluated; no neural estimate was supplied.") : "The neural model was not evaluated for this request.";
+  $("learningNeural").hidden = !enabled || phase === "waiting";
+  $("learningSnapshot").textContent = Number.isFinite(usage.model_updates) ?
+    `Snapshot at prompt preparation: ${usage.model_updates} gradient updates. Model scores are not calibrated probabilities.` : "";
+  $("learningSnapshot").hidden = !enabled || phase === "waiting" || inactiveReply || !Number.isFinite(usage.model_updates);
+  const count = value => Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  $("learningTraining").textContent = enabled ? `Local training: ${p.training ? "running in the background" : "idle"}. ` +
+    `${count(p.examples)} labelled contexts; ${count(p.updates)} gradient updates now. Training activity is separate from guidance used for this request.` : "";
+  $("learningTraining").hidden = !enabled;
+  $("learningError").textContent = enabled && p.error ? String(p.error) : "";
+  $("learningError").hidden = !enabled || !p.error;
+}
 
 // A reply's \( \) and \[ \] maths drawn as maths in the captions (KaTeX), the rest as plain text.
 const MATH_IN_TEXT = /\\\((.+?)\\\)|\\\[(.+?)\\\]|\$\$(.+?)\$\$/gs;
@@ -266,6 +425,33 @@ function addAction(a) {
   item.append(head, el("div", "", a.text || "")); box.prepend(item);
   while (box.children.length > 12) box.lastChild.remove();
 }
+function traceElapsed(value) {
+  if (!Number.isFinite(value) || value < 0 || value > 86400000) return "";
+  return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(1)} s`;
+}
+function showTurnTrace(trace) {
+  const state = trace && TRACE_STATE_LABELS[trace.state] ? trace.state : "";
+  const stateBox = $("traceState"), idBox = $("traceId"), stagesBox = $("traceStages");
+  stateBox.dataset.state = state;
+  stateBox.textContent = state ? TRACE_STATE_LABELS[state] : "No request";
+  const opaqueId = trace && typeof trace.id === "string" && /^[0-9a-f]{8,64}$/i.test(trace.id) ? trace.id.slice(0, 8) : "";
+  idBox.textContent = opaqueId ? `#${opaqueId}` : "";
+  stagesBox.textContent = "";
+  const stages = trace && Array.isArray(trace.stages) ? trace.stages.slice(-TRACE_STAGE_LIMIT) : [];
+  for (const item of stages) {
+    if (!item || typeof item !== "object") continue;
+    const stageLabel = TRACE_STAGE_LABELS[item.stage];
+    if (!stageLabel) continue;
+    const row = el("li", "trace-step"), name = el("span", "trace-step-name", stageLabel), meta = [];
+    const statusLabel = TRACE_STATUS_LABELS[item.status];
+    if (statusLabel) meta.push(statusLabel);
+    const elapsed = traceElapsed(item.elapsed_ms);
+    if (elapsed) meta.push(elapsed);
+    row.append(name, el("span", "trace-step-meta", meta.join(" · ")));
+    stagesBox.append(row);
+  }
+  if (!stagesBox.children.length) stagesBox.append(el("li", "empty", "No request stages yet."));
+}
 function showState(s) {
   if (!s) return;
   document.body.dataset.mode = s.mode || "idle";
@@ -276,6 +462,8 @@ function showState(s) {
   $("status").textContent = LABELS[s.mode] || s.mode || "";
   $("lang").textContent = s.language || "-";
   $("model").textContent = s.provider || "-";
+  showTurnTrace(s.turn);
+  showLearning(s.personalization);
   $("pc").textContent = s.pc || "-"; $("pcPill").hidden = !s.pc;
   $("mood").textContent = s.mood || "-"; $("moodPill").hidden = !s.mood;
   const timers = $("timers"); timers.textContent = "";
@@ -284,13 +472,36 @@ function showState(s) {
     timers.append(el("div", "item", `${t.label || "Timer"}: ${m}:${sec} left`));
   }
   if (!timers.children.length) timers.append(el("div", "empty", "No timers."));
+  const webSection = $("webResultsSection"), webResults = $("webResults");
+  webResults.textContent = "";
+  const storedResults = Array.isArray(s.web_results) ? s.web_results.slice(0, 5).filter(
+    result => result && typeof result === "object") : [];
+  storedResults.forEach((result, i) => {
+    const item = el("div", "item web-result"), href = safeUrl(result.url);
+    const title = href ? el("a", "", `${i + 1}. ${result.title || result.source || "Web result"}`)
+                       : el("span", "", `${i + 1}. ${result.title || result.source || "Web result"}`);
+    if (href) { title.href = href; title.target = "_blank"; title.rel = "noopener noreferrer"; }
+    const read = el("button", "read-result", "Read with Jarvis");
+    read.type = "button";
+    read.setAttribute("aria-label", `Read result ${i + 1} with Jarvis`);
+    read.addEventListener("click", async () => {
+      read.disabled = true;
+      const phrase = `read result ${i + 1}`;
+      if (!await sendText(phrase)) $("typed").value = phrase;
+      read.disabled = false;
+    });
+    item.append(title, el("div", "meta", result.source || "Public web source"));
+    if (result.snippet) item.append(el("div", "snippet", result.snippet));
+    item.append(read); webResults.append(item);
+  });
+  webSection.hidden = storedResults.length === 0;
   const news = $("news");
   if ((s.news || []).length) {
     news.textContent = "";
     s.news.slice(0, 8).forEach((n, i) => {
       const item = el("div", "item"); const href = safeUrl(n.url);
       const title = href ? el("a", "", `${i + 1}. ${n.title}`) : el("span", "", `${i + 1}. ${n.title}`);
-      if (href) { title.href = href; title.target = "_blank"; title.rel = "noopener"; }
+      if (href) { title.href = href; title.target = "_blank"; title.rel = "noopener noreferrer"; }
       item.append(title, el("div", "meta", `${n.source} · ${n.theme}`)); news.append(item);
     });
   }
@@ -301,15 +512,19 @@ function showState(s) {
   lastMode = s.mode || "idle";
   $("lessonMode").textContent = panel === "lesson" && lastMode !== "idle" ? (LABELS[lastMode] || "") : "";
 }
-$("typeBox").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const text = $("typed").value.trim(); if (!text) return;
-  $("typed").value = "";
+async function sendText(text) {
   try {
     const r = await fetch("/say", { method: "POST", body: JSON.stringify({ text }),
       headers: { "Content-Type": "application/json", "X-Jarvis-Token": TOKEN } });
     if (!r.ok) throw new Error(r.status);
-  } catch (err) { $("typed").value = text; $("offline").hidden = false; }
+    return true;
+  } catch (err) { $("offline").hidden = false; return false; }
+}
+$("typeBox").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const text = $("typed").value.trim(); if (!text) return;
+  $("typed").value = "";
+  if (!await sendText(text)) $("typed").value = text;
 });
 // ---- the panel over the orb: a map (news, weather), the board (working, formulas, graphs) or a lesson ----
 let panel = "", pendingMapCmds = [], lastMode = "idle";
@@ -674,7 +889,7 @@ function onEvent(e) {
   else if (e.kind === "panel" && e.action === "close") closePanel();
   else if (e.kind === "lesson") startLesson(e, 0, true);
   else if (e.kind === "lesson_step") lessonStep(e);
-  else if (e.kind === "lesson_patch" && e.id === lessonId && window.JarvisLesson) JarvisLesson.patch(e.step, e.code);
+  else if (e.kind === "lesson_patch" && e.id === lessonId && window.JarvisLesson) JarvisLesson.patch(e.step, e.code, e.visual);
   else if (e.kind === "explore") startExplore(e);
   else if (e.kind === "problem") startProblem(e.data, e.state);
   else if (e.kind === "wide") setWide(!!e.on);

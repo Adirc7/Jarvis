@@ -1924,6 +1924,10 @@ window server: every number matches SymPy, every button reaches Jarvis.
   allowed folders, never secrets, the text as data. clap_launcher.py: a
   windowless listener started at sign-in; three claps start Jarvis.
   Details: docs/PC_ACTIONS.md.
+  **Safety update, 21 Nov:** the positive voice, ordinary typing and thumbs-up
+  paths are superseded. Only the native confirmation window's **Yes, do it**
+  button may approve a risky action. Those other channels can still cancel;
+  the gate rejects missing or untrusted approval provenance.
 - 4 Nov, 02:50: Started by three claps, Jarvis downloaded the emotion model
   again: the launcher had been started from a console with
   `set HF_HOME=D:\hf-cache`, so Jarvis looked for models there. Now
@@ -1971,3 +1975,23 @@ window server: every number matches SymPy, every button reaches Jarvis.
   "window eke pennanna", "visualize karala pennanna", "ඇනිමේෂන් එකක්" open a
   lesson at once (not the map, weather, news, videos, MATLAB or the 3D
   explorer). docs/HOW_TO_ASK.md lists what to say.
+
+## 2026-11-28: bounded web search and selected-page reading
+
+- Added an optional Tavily Search/Extract adapter without changing the no-key
+  Bing fallback. Keyless mode is explicit and documents the provider privacy
+  boundary.
+- Jarvis keeps at most five validated public results and accepts only a stored
+  result number/title choice. A model cannot invent a destination URL.
+- Selected article text is capped and passed through the same serialized
+  untrusted-data boundary as news/research, followed by a model pass with no
+  tools. Hostile page instructions remain data.
+- Added a responsive Web results panel to the local window. It uses text nodes,
+  safe links and index-only Read controls; the kill switch clears stored
+  choices.
+- 30 Nov hardening: provider titles stay out of trusted model history and the
+  searchable archive; pending results raise desktop actions to the untrusted
+  safety path; unrelated commands cannot be captured by hostile title words;
+  and post-stop provider results are discarded. Read buttons resolve their
+  stored index even when model tools are off. The expanded focused suite passed
+  255 tests; the complete suite passed 1,130 tests with 18 hardware/model skips.

@@ -248,6 +248,7 @@ class ProblemMode:
         try:
             problem = await self._plan_problem(question, lang, token)
         except (ProblemError, LLMUnavailable) as exc:
+            self._bypass_personalization("Problem planning failed; the current message is a built-in fallback.")
             if intro:
                 await intro
             self.telemetry.log("problem_error", error=f"{type(exc).__name__}: {exc}"[:300])
@@ -284,7 +285,8 @@ class ProblemMode:
         if problem_views_more.MOLECULE_DIR is None:      # molecules from PubChem are kept here, fetched once
             problem_views_more.MOLECULE_DIR = Path(str(self.settings.get("general.state_dir", "state"))) / "molecules"
         context = "\n".join(m["content"][:300] for m in self.history[-4:])
-        messages = [{"role": "system", "content": problem_prompt(question, lang.name, context)},
+        messages = [{"role": "system", "content": problem_prompt(question, lang.name, context)
+                     + self._personalization_note(question, stage="problem")},
                     {"role": "user", "content": "Plan it. JSON only."}]
         loop = asyncio.get_running_loop()
         problem = None

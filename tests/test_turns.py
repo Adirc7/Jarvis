@@ -6,11 +6,13 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from conftest import FakeClient
 from test_voice_pipeline import AUDIO, FakeWhisper, make_voice_app
 
 from jarvis.agent.llm import FallbackLLM, Provider
 from jarvis.app import REPLY_BROKE_OFF, App
+from jarvis.runtime.context import TurnOutcome
 from jarvis.state import Mode
 from jarvis.telemetry import Telemetry
 from jarvis.voice.player import AudioPlayer
@@ -89,12 +91,33 @@ async def test_two_requests_at_once_are_answered_and_saved_in_order(settings):
     client = EchoClient()
     app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", client)]),
               out=lambda *a, **k: None)
-    first = asyncio.create_task(app.handle_text("first"))       # slow
+    first_turn = app.telemetry.turn(source="keyboard")
+    second_turn = app.telemetry.turn(source="keyboard")
+    first = asyncio.create_task(app.handle_text("first", turn=first_turn))       # slow
     await asyncio.sleep(0)
-    second = asyncio.create_task(app.handle_text("second"))     # fast, but asked later
+    second = asyncio.create_task(app.handle_text("second", turn=second_turn))     # fast, but asked later
     await asyncio.gather(first, second)
     assert [m["content"] for m in app.history] == [
         "first", "Answer to first.", "second", "Answer to second."]
+    assert first_turn.id != second_turn.id
+    assert first_turn.result.outcome is TurnOutcome.COMPLETED
+    assert second_turn.result.outcome is TurnOutcome.COMPLETED
+    assert [step.stage.value for step in first_turn.steps] == [
+        "received", "memory", "routed", "model", "output", "archive"]
+
+
+async def test_external_task_cancellation_records_one_cancelled_terminal(settings):
+    app = App(settings, Telemetry.disabled(),
+              llm=FallbackLLM([Provider("f", "m", EchoClient())]), out=lambda *a, **k: None)
+    turn = app.telemetry.turn(source="keyboard")
+    task = asyncio.create_task(app.handle_text("first", turn=turn))
+    await asyncio.sleep(0.02)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert turn.result.outcome is TurnOutcome.CANCELLED
+    assert turn.trace["at"] == "task_cancelled"
+    assert app.history == []
 
 
 async def test_a_reply_stopped_halfway_is_not_saved(settings):
@@ -136,9 +159,15 @@ async def test_a_provider_dropping_mid_reply_does_not_crash(settings):
     out = []
     app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", client)]),
               out=lambda *a, **k: out.append("".join(map(str, a))))
-    assert await app.handle_text("hi") == REPLY_BROKE_OFF
+    first = app.telemetry.turn(source="keyboard")
+    assert await app.handle_text("hi", turn=first) == REPLY_BROKE_OFF
     assert app.history == [] and any("broke off" in line for line in out)
-    assert await app.handle_text("hi again") == REPLY_BROKE_OFF       # still taking requests, no crash
+    assert first.result.outcome is TurnOutcome.FAILED and first.archiveable is False
+    if app.archive is not None:
+        assert app.archive.stats()["count"] == 0
+    second = app.telemetry.turn(source="keyboard")
+    assert await app.handle_text("hi again", turn=second) == REPLY_BROKE_OFF  # still taking requests, no crash
+    assert second.result.outcome is TurnOutcome.FAILED and second.archiveable is False
     assert client.calls == 2
 
 

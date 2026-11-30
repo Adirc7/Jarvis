@@ -511,18 +511,21 @@ class MatlabTools:
         return (f"Run {lines} lines of {self.engine.name} code: {str(args['title'])[:80]}. "
                 "The code is on the board in Jarvis's window.")
 
-    def call(self, name: str, arguments: str) -> Outcome:
+    def call(self, name: str, arguments: str, *, turn_id: str | None = None) -> Outcome:
         """Refuse code that reaches outside the run, show the code, then ask (the gate) and run."""
         import json
         try:
             args = json.loads(arguments or "{}")
         except ValueError:
-            return self.gate.call(name, arguments)
+            return self.gate.call(name, arguments, turn_id=turn_id)
         code = str(args.get("code", "")) if isinstance(args, dict) else ""
+        tool = self.registry.get(name)
+        tier = tool.tier.value if tool is not None else ""
         found = blocked(code)
         if found:
-            self.gate.log.write(tool=name, args={"title": args.get("title", "")}, decision="refused",
-                                reasons=[f"uses {', '.join(found)}"])
+            action_id = self.gate.log.write(turn_id=turn_id, tool=name,
+                                            args={"title": args.get("title", "")}, tier=tier,
+                                            decision="refused", reasons=[f"uses {', '.join(found)}"])
             text = (f"Jarvis refused to run that code: it uses {', '.join(found)}, which could reach outside "
                     "the run (files, the system, the internet). Rewrite it without them: compute, print and plot only.")
             if "pkg" in found:
@@ -530,21 +533,23 @@ class MatlabTools:
                          "package is missing, the user can install it once from Octave's own window.")
             return Outcome("refused", "I won't run that code: it reaches outside its folder.", name,
                            Result(False, "refused", data={"for_model": text, "kind": "matlab"}),
-                           reasons=[f"uses {', '.join(found)}"])
+                           reasons=[f"uses {', '.join(found)}"], action_id=action_id, tier=tier)
         problem = self.not_runnable(code)
         if problem:
             # Not worth a click: no run, and Jarvis has the model write it again (app.py, one repair)
-            self.gate.log.write(tool=name, args={"title": args.get("title", "")}, decision="not_code", reasons=[problem])
+            action_id = self.gate.log.write(turn_id=turn_id, tool=name,
+                                            args={"title": args.get("title", "")}, tier=tier,
+                                            decision="not_code", reasons=[problem])
             return Outcome("failed", "That wasn't code I could run.", name,
                            Result(False, "not runnable", data={"for_model": f"Not run: {problem}", "kind": "matlab",
                                                                 "errors": [problem], "timed_out": False, "code": code,
                                                                 "title": str(args.get("title", ""))[:120]}),
-                           reasons=[problem])
+                           reasons=[problem], action_id=action_id, tier=tier)
         if isinstance(args, dict) and code:
             self.show_board({"title": str(args.get("title", "MATLAB"))[:120], "plots": [], "from": "matlab",
                              "steps": [{"text": f"{self.engine.name} code, waiting for your approval",
                                         "code": code[:6000]}]})
-        return self.gate.call(name, arguments)
+        return self.gate.call(name, arguments, turn_id=turn_id)
 
     # ---- running -------------------------------------------------------------------------
     def _new_run(self) -> Path:

@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -27,8 +29,11 @@ from typing import Any
 
 from .registry import Args, Registry, Result, Tier, Tool
 
-# confirm(tool, args, what_it_will_do) -> True only when Adhi clicked the action button
+# confirm(tool, args, what_it_will_do) -> True only when Adhi clicked the action button.
+# The gate also verifies the callback's provenance instead of trusting the bool alone.
 Confirm = Callable[[Tool, Args, str], bool]
+TRUSTED_CONFIRMATION_METHODS = frozenset({"click"})
+_ACTION_LOG_LOCK = threading.Lock()
 
 
 # ---- arguments -------------------------------------------------------------------
@@ -91,17 +96,25 @@ class ActionLog:
     def __init__(self, folder: Path | None):
         self.folder = folder
 
-    def write(self, **entry: Any) -> None:
+    def write(self, **entry: Any) -> str:
+        """Append one decision and return its opaque action ID, even when disk logging is off."""
+        action_id = str(entry.get("action_id") or uuid.uuid4().hex)
+        entry = dict(entry)
+        entry["action_id"] = action_id
+        if entry.get("turn_id") is None:
+            entry.pop("turn_id", None)
         if self.folder is None:
-            return
+            return action_id
         entry = {"time": datetime.now().isoformat(timespec="seconds"), **entry}  # noqa: DTZ005 - local time
         if "args" in entry:
             entry["args"] = {k: (v[:200] + "...") if isinstance(v, str) and len(v) > 200 else v
                              for k, v in entry["args"].items()}
-        self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / f"actions-{datetime.now():%Y%m%d}.jsonl"  # noqa: DTZ005
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+        with _ACTION_LOG_LOCK:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            path = self.folder / f"actions-{datetime.now():%Y%m%d}.jsonl"  # noqa: DTZ005
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+        return action_id
 
 
 # ---- the gate ------------------------------------------------------------------------
@@ -115,6 +128,10 @@ class Outcome:
     tool: str = ""
     result: Result | None = None
     reasons: list[str] = field(default_factory=list)
+    action_id: str = ""
+    tier: str = ""
+    confirmed_by: str | None = None
+    verified: bool | None = None
 
     @property
     def acted(self) -> bool:
@@ -131,9 +148,12 @@ class Gate:
         self.stopped = stopped          # the kill switch
         self.last_undoable: tuple[Tool, Args, Result] | None = None
 
-    def _refuse(self, name: str, reasons: list[str], args: Args | None = None) -> Outcome:
-        self.log.write(tool=name, args=args or {}, decision="refused", reasons=reasons)
-        return Outcome("refused", "I can't do that one.", name, reasons=reasons)
+    def _refuse(self, name: str, reasons: list[str], args: Args | None = None, *,
+                turn_id: str | None = None, action_id: str | None = None, tier: str = "") -> Outcome:
+        action_id = self.log.write(action_id=action_id, turn_id=turn_id, tool=name, args=args or {},
+                                   tier=tier, decision="refused", reasons=reasons)
+        return Outcome("refused", "I can't do that one.", name, reasons=reasons,
+                       action_id=action_id, tier=tier)
 
     def _path_problems(self, tool: Tool, args: Args) -> list[str]:
         problems = []
@@ -149,55 +169,76 @@ class Gate:
         return problems
 
     def call(self, name: str, arguments: str | Args = "{}", *, untrusted: bool = False,
-             remote: bool = False) -> Outcome:
+             remote: bool = False, turn_id: str | None = None) -> Outcome:
         """Check, maybe ask, run, verify and log one tool call."""
+        action_id = uuid.uuid4().hex
         tool = self.registry.get(name)
         if tool is None:
-            return self._refuse(name, ["not a tool Jarvis has"])
+            return self._refuse(name, ["not a tool Jarvis has"], turn_id=turn_id, action_id=action_id)
         if tool.tier is Tier.NEVER:
-            return self._refuse(name, ["never allowed"])
+            return self._refuse(name, ["never allowed"], turn_id=turn_id, action_id=action_id,
+                                tier=tool.tier.value)
+        tier = tool.tier.value
         if isinstance(arguments, str):
             try:
                 args = json.loads(arguments or "{}")
             except ValueError:
-                return self._refuse(name, ["arguments aren't valid JSON"])
+                return self._refuse(name, ["arguments aren't valid JSON"], turn_id=turn_id,
+                                    action_id=action_id, tier=tier)
         else:
             args = dict(arguments)
         if not tool.parameters.get("properties") and isinstance(args, dict) and args:
             # A tool that takes nothing (undo, screenshot): models sometimes send
             # filler like {"action": {}}. The tool can't use it, so drop it.
-            self.log.write(tool=name, args=args, decision="ignored_arguments")
+            self.log.write(action_id=action_id, turn_id=turn_id, tool=name, args=args, tier=tier,
+                           decision="ignored_arguments")
             args = {}
         problems = schema_problems(args, tool.parameters)
         if problems:
-            return self._refuse(name, problems, args if isinstance(args, dict) else {})
+            return self._refuse(name, problems, args if isinstance(args, dict) else {}, turn_id=turn_id,
+                                action_id=action_id, tier=tier)
         problems = self._path_problems(tool, args)
         if problems:
-            return self._refuse(name, problems, args)
+            return self._refuse(name, problems, args, turn_id=turn_id, action_id=action_id, tier=tier)
         if tool.check is not None:
             problems = tool.check(args)
             if problems:
-                return self._refuse(name, problems, args)
+                return self._refuse(name, problems, args, turn_id=turn_id, action_id=action_id, tier=tier)
 
         ask = tool.tier is Tier.ASK_FIRST or (tool.tier is Tier.DO_AND_LOG and (untrusted or remote))
         confirmed_by = None
         if ask:
             words = tool.what_it_will_do(args)
-            if self.confirm is None or not self.confirm(tool, args, words):
-                self.log.write(tool=name, args=args, tier=tool.tier.value, decision="cancelled", asked=words)
-                return Outcome("cancelled", "Okay, I didn't do it.", name)
-            confirmed_by = getattr(self.confirm, "last_how", None) or "click"    # or voice, or a thumbs up
+            ask_for_action = getattr(self.confirm, "ask_for_action", None) if self.confirm is not None else None
+            if callable(ask_for_action):
+                approved = ask_for_action(tool, args, words, turn_id=turn_id, action_id=action_id)
+            else:
+                approved = self.confirm is not None and self.confirm(tool, args, words)
+            confirmation_source = getattr(self.confirm, "last_how", None) if self.confirm is not None else None
+            if not approved or confirmation_source not in TRUSTED_CONFIRMATION_METHODS:
+                self.log.write(action_id=action_id, turn_id=turn_id, tool=name, args=args, tier=tier,
+                               decision="cancelled", asked=words,
+                               confirmation_source=confirmation_source,
+                               rejected_confirmation=bool(approved and
+                                                          confirmation_source not in TRUSTED_CONFIRMATION_METHODS))
+                return Outcome("cancelled", "Okay, I didn't do it.", name, action_id=action_id,
+                               tier=tier, confirmed_by=confirmation_source)
+            confirmed_by = confirmation_source
         if self.stopped():
-            self.log.write(tool=name, args=args, tier=tool.tier.value, decision="stopped")
-            return Outcome("cancelled", "Stopped.", name)
+            self.log.write(action_id=action_id, turn_id=turn_id, tool=name, args=args, tier=tier,
+                           decision="stopped", confirmed_by=confirmed_by)
+            return Outcome("cancelled", "Stopped.", name, action_id=action_id, tier=tier,
+                           confirmed_by=confirmed_by)
 
         start = time.perf_counter()
         try:
             result = tool.run(args)
         except Exception as exc:  # noqa: BLE001 - a broken tool must not break Jarvis; the log says why
-            self.log.write(tool=name, args=args, tier=tool.tier.value, decision="ran", confirmed_by=confirmed_by,
-                           ok=False, error=f"{type(exc).__name__}: {exc}"[:300])
-            return Outcome("failed", "Sorry, that didn't work.", name, reasons=[type(exc).__name__])
+            self.log.write(action_id=action_id, turn_id=turn_id, tool=name, args=args, tier=tier,
+                           decision="ran", confirmed_by=confirmed_by, ok=False,
+                           error=f"{type(exc).__name__}: {exc}"[:300])
+            return Outcome("failed", "Sorry, that didn't work.", name, reasons=[type(exc).__name__],
+                           action_id=action_id, tier=tier, confirmed_by=confirmed_by)
         verified = None
         if result.ok and tool.verify:
             try:
@@ -206,15 +247,18 @@ class Gate:
             except Exception:  # noqa: BLE001 - a check that crashes counts as not confirmed
                 verified = False
         ms = round((time.perf_counter() - start) * 1000)
-        self.log.write(tool=name, args=args, tier=tool.tier.value, decision="ran", confirmed_by=confirmed_by,
-                       ok=result.ok, verified=verified, summary=result.summary, ms=ms)
+        self.log.write(action_id=action_id, turn_id=turn_id, tool=name, args=args, tier=tier, decision="ran",
+                       confirmed_by=confirmed_by, ok=result.ok, verified=verified, summary=result.summary, ms=ms)
         if not result.ok:
-            return Outcome("failed", result.summary or "Sorry, that didn't work.", name, result)
+            return Outcome("failed", result.summary or "Sorry, that didn't work.", name, result,
+                           action_id=action_id, tier=tier, confirmed_by=confirmed_by, verified=verified)
         if tool.undo is not None:
             self.last_undoable = (tool, args, result)
         if verified is False:
-            return Outcome("unconfirmed", f"I tried, but I couldn't confirm it: {result.summary}", name, result)
-        return Outcome("done" if verified else "claimed", result.summary, name, result)
+            return Outcome("unconfirmed", f"I tried, but I couldn't confirm it: {result.summary}", name, result,
+                           action_id=action_id, tier=tier, confirmed_by=confirmed_by, verified=verified)
+        return Outcome("done" if verified else "claimed", result.summary, name, result,
+                       action_id=action_id, tier=tier, confirmed_by=confirmed_by, verified=verified)
 
     def undo_last(self) -> Outcome:
         """"Undo that": reverse the last reversible action."""

@@ -17,6 +17,17 @@ class FakeTimer:
         self.cancelled = True
 
 
+class ClickConfirm:
+    def __init__(self, windows):
+        self.windows = windows
+        self.last_how = None
+
+    def __call__(self, tool, args, words):
+        self.windows.clicks.append(words)
+        self.last_how = "click" if self.windows.click_answer else None
+        return self.windows.click_answer
+
+
 class Windows:
     """What the tools did to 'Windows'."""
 
@@ -26,6 +37,7 @@ class Windows:
         self.timers = []
         self.clicks = []
         self.click_answer = True
+        self.confirm = ClickConfirm(self)
 
     def start(self, target):
         self.started.append(target)
@@ -39,11 +51,6 @@ class Windows:
         t = FakeTimer(seconds, done)
         self.timers.append(t)
         return t
-
-    def confirm(self, tool, args, words):
-        self.clicks.append(words)
-        return self.click_answer
-
 
 @pytest.fixture
 def desk(tmp_path):

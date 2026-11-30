@@ -282,6 +282,7 @@ def test_leaked_reasoning_is_dropped():
 
 async def test_leak_never_reaches_the_reply():
     tel_events = []
+    sentinel = "PRIVATE-LEAK-SENTINEL-7f3c"
 
     class Tel(Telemetry):
         def __init__(self):
@@ -290,9 +291,13 @@ async def test_leak_never_reaches_the_reply():
         def log(self, event, **fields):
             tel_events.append((event, fields))
 
-    llm = FallbackLLM([Provider("oss", "m", FakeClient(["We need to respond briefly. ", "Hello, sir."]))], Tel())
+    leaked = f"We need to respond briefly about {sentinel}. "
+    llm = FallbackLLM([Provider("oss", "m", FakeClient([leaked, "Hello, sir."]))], Tel())
     assert await collect(llm.stream_text([])) == "Hello, sir."
-    assert any(e == "llm_leak_dropped" and "respond briefly" in f["text"] for e, f in tel_events)
+    leak_events = [fields for event, fields in tel_events if event == "llm_leak_dropped"]
+    assert leak_events == [{"provider": "oss", "model": "m", "dropped_count": 1,
+                            "dropped_chars": len(leaked.rstrip())}]
+    assert sentinel not in repr(tel_events)
 
 
 async def test_sinhala_typed_in_english_mode_switches_to_friday(settings):

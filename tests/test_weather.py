@@ -142,7 +142,7 @@ def test_the_weather_tools(tmp_path):
     assert info.call("get_weather", json.dumps({"places": ["a", "b", "c", "d", "e", "f", "g"]})).status == "refused"
     country = info.call("get_weather", '{"places": ["India"]}').result.data["for_model"]
     assert "one point near the middle of the country" in country
-    out = info.call("show_weather_map", "{}")
+    out = info.call("show_weather_map", '{"view": "daily"}')
     assert out.status == "done" and opened[0].startswith("file:") and "weather-map" in opened[0]
     assert "Wettest today" in out.result.data["for_model"]
     out = info.call("weather_alerts", '{"country": "Japan"}')
@@ -174,7 +174,7 @@ def test_the_weather_map_page_escapes_what_it_shows():
 
 
 async def test_jarvis_answers_from_the_forecast_with_its_view(settings, tmp_path):
-    from test_knowledge import TwoStep
+    from test_knowledge import TwoStep, untrusted_payload
 
     from jarvis.agent.llm import FallbackLLM, Provider
     from jarvis.app import App
@@ -187,7 +187,8 @@ async def test_jarvis_answers_from_the_forecast_with_its_view(settings, tmp_path
     reply = await app.handle_text("will it rain in Malabe this week")
     assert reply.endswith("My take: take an umbrella to SLIIT.")
     system = model.requests[1]["messages"][0]["content"]
-    assert "Weather for Malabe" in system and "Never invent a number" in system and "hotline 117" in system
+    assert "Weather for Malabe" not in system and "Never invent a number" in system and "hotline 117" in system
+    assert "Weather for Malabe" in untrusted_payload(model.requests[1])["content"]
     assert "tools" not in model.requests[1]
 
 

@@ -13,7 +13,7 @@ import threading
 from collections import Counter
 from dataclasses import dataclass
 
-from .events import Event
+from .events import Event, KillSwitchPressed
 
 
 @dataclass
@@ -69,7 +69,18 @@ class EventBus:
             if not isinstance(event, sub.types):
                 continue
             if sub.queue.full():
-                if sub.drop_oldest:
+                if isinstance(event, KillSwitchPressed):
+                    # The kill switch is the last-resort safety path.  A slow
+                    # consumer must not make it disappear just because its
+                    # bounded queue is full.  Replace one pending item and
+                    # account for the displaced event instead.
+                    try:
+                        displaced = sub.queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                    else:
+                        self.dropped[f"{sub.name}:{displaced.kind}"] += 1
+                elif sub.drop_oldest:
                     try:
                         sub.queue.get_nowait()
                     except asyncio.QueueEmpty:

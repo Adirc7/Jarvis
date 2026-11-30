@@ -16,6 +16,7 @@ any speech.
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import re
 import time
@@ -26,6 +27,7 @@ from .knowledge.lessons import (
     Lesson,
     PlanError,
     lesson_for_the_model,
+    learning_lesson,
     parse_plan,
     plan_prompt,
     resolve,
@@ -55,6 +57,33 @@ LESSON_SPEC = {"type": "function", "function": {
 VISUAL_WORDS = re.compile(
     r"\bshow\b|visuali[sz]|picture|diagram|simulat|animat|\b3d\b|three d|\bdraw|illustrat|demonstrat|"
     r"pennanna|penanna|පෙන්නන්න|පෙන්වන්න", re.IGNORECASE)
+# Clear visual requests open a lesson directly. The model can still plan the lesson, but it no longer has
+# to decide whether to open the window in the first place.
+VISUALISE = re.compile(
+    r"\b(?:visuali[sz]e|animate|simulate|visually|draw|illustrate|demonstrate)\b|"
+    r"\b(?:show|create|make)\b.{0,60}\b(?:diagram|picture|animation|simulation|visuali[sz]ation)\b|"
+    r"\b(?:show|teach|explain|open)\b.{0,100}\b(?:visually|in 3d|in three d|"
+    r"(?:in|on) (?:(?:the|my|your) )?(?:jarvis(?: s)? )?(?:window|screen|visual environment))\b|"
+    r"\b(?:in 3d|in three d|visual environment)\b|"
+    r"\bwindow eke\b.{0,60}\b(?:pennanna|penanna|pennala)\b|"
+    r"\bvisual(?:ly)?\s+(?:karala|krla)\s+penn(?:anna|ala)\b|"
+    r"\b(?:animation|simulation)\s+ekak\b|"
+    r"වින්ඩෝ එකේ පෙන්නන්න|විෂුවලයිස්|ඇනිමේෂන් එකක්|සිමියුලේෂන් එකක්|පින්තූරයකින් පෙන්නන්න",
+    re.IGNORECASE)
+NON_LESSON = re.compile(
+    r"\b(?:matlab|octave|simulink|python|news|youtube|bing|video|song)\b|මැට්ලැබ්|"
+    r"\b(?:run|execute|write|generate|debug)\b.{0,40}\b(?:code|script|program)\b|"
+    r"\b(?:news|weather)\b.{0,60}\bmap\b|\bmap\b.{0,60}\b(?:news|weather)\b|"
+    r"\b(?:show|open|display|pull up|bring up)\b.{0,60}\bmap\b|"
+    r"\bmap\b.{0,60}\b(?:show|open|display|window|screen)\b|"
+    r"\b(?:forecast|headlines|radar)\b|සිතියම|කාලගුණ|ප්‍රවෘත්ති|ප්රවෘත්ති",
+    re.IGNORECASE)
+NO_VISUAL = re.compile(
+    r"\b(?:don t|dont|do not|never|no need to|avoid)\s+(?:please\s+)?"
+    r"(?:visuali[sz]\w*|animat\w*|simulat\w*|draw\w*|illustrat\w*|demonstrat\w*|show\w*)\b|"
+    r"\b(?:no|without)\s+(?:(?:a|an|any|the)\s+)?"
+    r"(?:visuali[sz]\w*|animations?|simulations?|diagrams?|pictures?|visuals?)\b|\bepa\b|එපා",
+    re.IGNORECASE)
 # "show me", "visualise it", "can you show that in 3D": a short request to see what was just explained
 SHOW_IT = re.compile(
     r"^(?:(?:ok|okay|yes|sure|now|so|please|jarvis|friday|can you|could you|will you|would you)\s+)*"
@@ -62,28 +91,6 @@ SHOW_IT = re.compile(
     r"(?:\s+(?:it|that|this|please|visually|in 3d|in three d|on (?:the )?(?:screen|window)|to me|for me|now|then))*$")
 SHOW_IT_SI = {"pennanna", "penanna", "eka pennanna", "meka pennanna", "පෙන්නන්න", "ඒක පෙන්නන්න", "මේක පෙන්නන්න",
               "පෙන්වන්න", "ඒක පෙන්වන්න"}
-# A clear request to see something taught visually opens the lesson at once, not only when the model
-# decides to call show_lesson (4 Nov, Adhi: "sometimes he only answers in the conversation").
-VISUALISE = re.compile(
-    r"\b(?:visuali[sz]e|animate|simulate|visually|"
-    r"show (?:me |it )?(?:in|on) (?:the |your )?(?:window|screen)|in 3d|in three d|visualise karala|visualize karala|"
-    r"window eke (?:pennanna|penanna|pennala)|animation ekak|simulation ekak|visual(?:ly)? (?:karala|krla) pennanna)\b|"
-    r"වින්ඩෝ එකේ පෙන්නන්න|විෂුවලයිස්|ඇනිමේෂන් එකක්|සිමියුලේෂන් එකක්|පින්තූරයකින් පෙන්නන්න", re.IGNORECASE)
-NOT_A_LESSON = re.compile(
-    r"\b(map|weather|news|youtube|video|song|bing|matlab|octave|apart|explod\w*|explorer|disassembl\w*|board)\b|"
-    r"සිතියම|කාලගුණ|ප්‍රවෘත්ති|ප්රවෘත්ති", re.IGNORECASE)
-
-
-def wants_visual(text: str) -> bool:
-    """"Visualise how a transistor works", "window eke pennanna entropy": a lesson, whatever the model thinks.
-    Not the map, the weather, videos, MATLAB or the 3D explorer: those have their own tools."""
-    from .knowledge.explore_models import model_for
-    t = normalize(text)
-    if len(t.split()) < 3 or not VISUALISE.search(text) or NOT_A_LESSON.search(text):
-        return False
-    return not (model_for(t) is not None and re.search(r"\b(?:3d|three d|inside|parts?)\b", t))   # the 3D explorer's
-
-
 OFFERED = re.compile(
     r"(?:want|shall|should|would you like|like|may)\b[^?.!]{0,40}?\b(?:show|visuali[sz]e|draw|animate|simulate|"
     r"demonstrate|see it|see this|see that)\b[^?]{0,80}\?\s*$|(?:පෙන්නන්න|පෙන්වන්න)[^?]{0,30}\?\s*$",
@@ -159,6 +166,18 @@ def asks_to_see_it(text: str) -> bool:
     return bool(SHOW_IT.match(said)) or said in SHOW_IT_SI
 
 
+def wants_visual(text: str) -> bool:
+    """A clear request for a visual lesson, except requests handled by another window/tool."""
+    said = " ".join(normalize(text).split())
+    if (len(said.split()) < 2 or not VISUALISE.search(said)
+            or NON_LESSON.search(said) or NO_VISUAL.search(said)):
+        return False
+    # A named 3D model with an explorer command belongs to the parts explorer, not a lesson.
+    from .explore_mode import OPEN_WORDS
+    from .knowledge.explore_models import model_for
+    return not (model_for(said) is not None and OPEN_WORDS.search(said))
+
+
 class LessonMode:
     """Part of App (app.py): the lesson's state, planning, playing and controls."""
 
@@ -174,6 +193,7 @@ class LessonMode:
         self._teachable: tuple[str, str] | None = None  # the last explanation, for "show me"
         self._last_route = ""
         self._sketch_fixes: set[int] = set()
+        self._lesson_question = ""
 
     def _lesson_words(self, key: str) -> str:
         options = WORDS[key]
@@ -186,20 +206,25 @@ class LessonMode:
         if self._last_route in ("teach", "maths") or self._offer:
             self._teachable = (question, reply)
 
-    async def _lesson_turn(self, text: str, turn, token) -> str | None:
-        """A lesson control, a yes to the offer, or a request to see it; None for anything else
+    async def _lesson_turn(self, text: str, turn, token, *, source: str = "keyboard") -> str | None:
+        """A lesson control, a yes to the offer, or a direct visual request; None for anything else
         (a question in the middle of a lesson pauses it, and Jarvis answers it)."""
         offer, self._offer = self._offer, None
         if self.lesson is not None and self.panel == "lesson" and (action := lesson_action(text)):
             return await self._lesson_control(action, turn)
+        if self._wants_matlab_run(text):
+            self._pause_lesson("question")
+            return None
         if offer is not None and said_yes(text) and self.view is not None:
             return await self._lesson(offer[0], offer[1], text, turn, token, how="offer")
         if self._teachable is not None and self.view is not None and asks_to_see_it(text):
             question, reply = self._teachable
             return await self._lesson(question, reply, text, turn, token, how="asked")
-        if self.view is not None and wants_visual(text) and self.panel not in ("problem", "explore"):
-            context = self.history[-1]["content"] if self.history and self.history[-1]["role"] == "assistant" else ""
-            return await self._lesson(text.strip()[:300], context, text, turn, token, how="asked")
+        if (self.view is not None and self.panel != "problem"
+                and source not in ("explorer", "problem") and wants_visual(text)):
+            last = self.history[-1]["content"] if self.history and self.history[-1]["role"] == "assistant" else ""
+            context = last if re.search(r"\b(?:it|this|that|these|those|same|above|earlier)\b", normalize(text)) else ""
+            return await self._lesson(text, context, text, turn, token, how="direct")
         self._pause_lesson("question")
         return None
 
@@ -216,8 +241,10 @@ class LessonMode:
             args = {}
         topic = str(args.get("topic") or text).strip()[:160]
         focus = str(args.get("focus") or "").strip()[:200]
-        question = topic + (f" (focus: {focus})" if focus else "")
+        resolved_topic = topic + (f" (focus: {focus})" if focus else "")
+        question = resolved_topic if asks_to_see_it(text) or said_yes(text) else text
         context = self.history[-1]["content"] if self.history and self.history[-1]["role"] == "assistant" else ""
+        context = f"Original user request: {text[:700]}\nResolved visual topic: {resolved_topic}\n{context}"
         return await self._lesson(question, context, text, turn, token, how="tool")
 
     # ---- planning -----------------------------------------------------------------------------
@@ -239,6 +266,7 @@ class LessonMode:
         try:
             lesson = await self._plan_lesson(question, context, lang, token)
         except (PlanError, LLMUnavailable) as exc:
+            self._bypass_personalization("Lesson planning failed; the current message is a built-in fallback.")
             await intro
             self.telemetry.log("lesson_error", how=how, error=f"{type(exc).__name__}: {exc}"[:300])
             return await self._tool_reply(text, ToolSaid("lesson_failed", self._lesson_words("failed")), turn, token)
@@ -250,10 +278,12 @@ class LessonMode:
             self._cancelled(turn, "lesson_plan")
             return ""
         self.lesson, self.lesson_id = lesson, self.lesson_id + 1
+        self._lesson_question = question
         self.lesson_index, self._lesson_spoken, self._sketch_fixes = 0, -1, set()
         self.panel = "lesson"
         self._show("lesson", id=self.lesson_id, **lesson.as_data())
         summary = lesson_for_the_model(lesson)
+        self._teachable = (question, summary)
         self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": summary}]
         if self.memory.enabled and self.settings.get("memory.keep_conversation", True):
             self.memory.set_recent(self.history[-24:])           # HISTORY_TURNS * 2, as app.py keeps
@@ -267,7 +297,11 @@ class LessonMode:
         return f"{lesson.title}: a lesson in {len(lesson.steps)} steps, in the window."
 
     async def _plan_lesson(self, question: str, context: str, lang, token) -> Lesson:
-        messages = [{"role": "system", "content": plan_prompt(question, context, lang.name)},
+        tested = learning_lesson(question, context, lang.name)
+        if tested is not None:
+            return tested
+        messages = [{"role": "system", "content": plan_prompt(question, context, lang.name)
+                     + self._personalization_note(question, stage="lesson")},
                     {"role": "user", "content": "Plan the lesson. JSON only."}]
         # Another model than the one that just answered, when there is one (its minute's allowance is
         # spent); not for Sinhala, where the best Sinhala writer stays first.
@@ -280,15 +314,27 @@ class LessonMode:
             messages += [{"role": "assistant", "content": text[:3000]},
                          {"role": "user", "content": f"That isn't a usable plan ({exc}). Reply with the JSON only."}]
             lesson = parse_plan(await self._collect(messages, "teach", lang.code, token, None))
+        requested = {i for i, step in enumerate(lesson.steps) if step.visual is not None}
         sketches = [s for s in lesson.steps if s.visual and s.visual["kind"] == "sketch"]
-        for extra in sketches[1:]:
-            extra.visual = None
-            lesson.notes.append("one sketch a lesson: a later one dropped")
         loop = asyncio.get_running_loop()
         jobs = [loop.run_in_executor(None, resolve, lesson, getattr(self.info, "research", None))]
-        if sketches:
-            jobs.append(self._write_sketch(sketches[0].visual, lesson.title, token))
+        slots = asyncio.Semaphore(2)
+
+        async def draw_step(step):
+            async with slots:
+                ok = await self._write_sketch(step.visual, lesson.title, token, question=question,
+                                              narration=step.say, formula=step.formula)
+            if not ok and not token.cancelled:
+                step.visual = self._visual_summary(lesson.title, step.say)
+                lesson.notes.append("incomplete sketch replaced by a step-specific diagram")
+
+        jobs.extend(draw_step(step) for step in sketches)
         await asyncio.gather(*jobs)
+        for i, step in enumerate(lesson.steps):
+            if step.visual is None and (i == 0 or i in requested):
+                step.visual = ({"kind": "formula", "latex": step.formula} if step.formula else
+                               self._visual_summary(lesson.title, step.say))
+                lesson.notes.append(f"step {i + 1}: unavailable picture replaced by a visual summary")
         return lesson
 
     async def _collect(self, messages: list[dict], route: str, lang: str, token, avoid: str | None) -> str:
@@ -298,19 +344,44 @@ class LessonMode:
                 parts.append(piece)
         return "".join(parts)
 
-    async def _write_sketch(self, visual: dict, title: str, token, error: str = "") -> None:
+    @staticmethod
+    def _visual_summary(title: str, narration: str) -> dict:
+        topic = html.escape(" ".join(title.split())[:90], quote=True)
+        detail = html.escape(" ".join(narration.split())[:180], quote=True)
+        return {"kind": "diagram", "mermaid": f'flowchart TD\n topic["{topic}"] --> detail["{detail}"]',
+                "fallback_title": " ".join(title.split())[:90], "fallback_text": " ".join(narration.split())[:180],
+                "fallback_note": "Animation unavailable; showing the explanation as a diagram."}
+
+    async def _write_sketch(self, visual: dict, title: str, token, error: str = "", *, question: str = "",
+                            narration: str = "", formula: str = "") -> bool:
         """The model writes the drawing (route "code"); it runs in the window's sandbox."""
-        messages = [{"role": "system", "content": sketch_prompt(visual["description"], title)},
+        messages = [{"role": "system", "content": sketch_prompt(visual["description"], title,
+                            question=question, narration=narration, formula=formula)
+                     + self._personalization_note(question, stage="sketch", record=not bool(error))},
                     {"role": "user", "content": "Write it."}]
         if error and visual.get("code"):
             messages += [{"role": "assistant", "content": visual["code"][:12000]},
                          {"role": "user", "content": f"It failed in the browser with: {error[:300]}. "
                                                      "Reply with the fixed HTML only."}]
-        try:
-            visual["code"] = sketch_html(await self._collect(messages, "code", "en", token, None))
-        except LLMUnavailable as exc:
-            self.telemetry.log("lesson_sketch_error", error=str(exc)[:200])
-            visual["code"] = visual.get("code", "") if error else ""
+        for attempt in range(2):
+            try:
+                raw = await self._collect(messages, "code", "en", token, None)
+            except Exception as exc:  # a drawing failure must not turn into an empty successful lesson
+                self.telemetry.log("lesson_sketch_error", error=f"{type(exc).__name__}: {exc}"[:200])
+                break
+            if token.cancelled:
+                return False
+            code = sketch_html(raw)
+            if code:
+                visual["code"] = code
+                return True
+            self.telemetry.log("lesson_sketch_invalid", attempt=attempt + 1, chars=len(raw))
+            messages += [{"role": "assistant", "content": raw[:12000]},
+                         {"role": "user", "content": "That drawing is incomplete or has no usable inline script. "
+                          "Return a shorter complete drawing with its canvas/div, all closing tags, and an "
+                          "immediate first draw. Keep it about the same narrated step."}]
+        visual["code"] = ""
+        return False
 
     # ---- playing ------------------------------------------------------------------------------
     def _start_lesson_task(self, start: int) -> None:
@@ -415,16 +486,29 @@ class LessonMode:
     async def _fix_sketch(self, step: int, error: str) -> None:
         """One repair a sketch: the model sees the error and writes it again."""
         lesson = self.lesson
-        if lesson is None or step in self._sketch_fixes or not 0 <= step < len(lesson.steps):
+        if self._quit.is_set() or lesson is None or not 0 <= step < len(lesson.steps):
             return
         visual = lesson.steps[step].visual
         if not visual or visual.get("kind") != "sketch":
             return
+        if step in self._sketch_fixes:
+            lesson.steps[step].visual = self._visual_summary(lesson.title, lesson.steps[step].say)
+            self._show("lesson_patch", id=self.lesson_id, step=step, visual=lesson.steps[step].visual)
+            return
         self._sketch_fixes.add(step)
         self.telemetry.log("lesson_sketch_fix", step=step, error=error[:200])
-        await self._write_sketch(visual, lesson.title, self.state.token(), error=error)
-        if lesson is self.lesson and visual.get("code"):
-            self._show("lesson_patch", id=self.lesson_id, step=step, code=visual["code"])
+        token = self.state.token()
+        ok = await self._write_sketch(visual, lesson.title, token, error=error,
+                                     question=self._lesson_question or lesson.title,
+                                     narration=lesson.steps[step].say, formula=lesson.steps[step].formula)
+        if token.cancelled or self._quit.is_set():
+            return
+        if lesson is self.lesson and lesson.steps[step].visual is visual:
+            if ok:
+                self._show("lesson_patch", id=self.lesson_id, step=step, code=visual["code"])
+            else:
+                lesson.steps[step].visual = self._visual_summary(lesson.title, lesson.steps[step].say)
+                self._show("lesson_patch", id=self.lesson_id, step=step, visual=lesson.steps[step].visual)
 
     # ---- for the window -----------------------------------------------------------------------
     def _lesson_snapshot(self) -> dict[str, Any] | None:

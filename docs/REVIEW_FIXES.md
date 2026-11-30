@@ -1,7 +1,8 @@
 # Fixes from the Codex review (21 Oct 2026)
 
-**Status, 24 Oct:** groups 1 and 2, the GPU fallback, the Bing tool and YouTube by
-voice are done (see DEVLOG.md). Still to do: "search and read" and group 3.
+**Status, 30 Nov:** groups 1 and 2, the GPU fallback, Bing and YouTube by voice,
+and the first safe "search and read" slice are done (see DEVLOG.md). Continuation
+through long articles and group 3 are still to do.
 
 Codex reviewed the repo (279 tests: 277 passed, 2 skipped without Kokoro
 files). Claude checked the main findings against the code: all of these are
@@ -70,17 +71,18 @@ more `play` calls; barge-in, with the old reply not saved.
   Piper dilu); IMPLEMENTATION_PLAN status (memory and the router are built;
   emotion detection is not).
 
-## Group 3: later
+## Group 3: later (reliability subset completed 25 Nov 2026)
 
 - The wheel doesn't include `config/` (Jarvis runs from the folder, so this
   only matters if it's ever installed as a package).
-- Telemetry: guard file writes so a disk error can't stop a turn; consider
-  not logging dropped reply text (`llm_leak_dropped`).
+- **Completed:** telemetry file-system errors disable disk persistence without
+  stopping the turn; the diagnostic keeps only the exception type.  The
+  `llm_leak_dropped` event records counts, never dropped reply text.
 - `friday_voice_test.py`: pin the kNN-VC commit instead of
   `torch.hub.load(..., trust_repo=True)` on the latest; add download hashes
   in setup.
-- Event bus: the kill switch must never be dropped when a queue is full
-  (`bus.py`, around line 71).
+- **Completed:** when a subscriber queue is full, a kill-switch event displaces
+  a pending event and remains deliverable; the displacement is counted.
 - Licences (GPL dependencies, the non-commercial Tamil voice) if Jarvis is
   ever published; `requires-python` says 3.11 but only 3.12 is tested.
 
@@ -126,22 +128,33 @@ Builds on the Bing tool's waiting state (one follow-up answer, ~60 s, "cancel").
 
 ## Then: "search and read" (Adhi, 22 Oct)
 
-After a Bing search, Jarvis names the top results and asks which to read.
-- Bing opens in the browser for Adhi to see; Jarvis's own list comes from a
-  search API that allows programs (e.g. Brave Search or Tavily, free monthly
-  quotas: check current limits; key in .env). Don't scrape Bing's page (its
-  terms; its programs API closed in 2025).
-- Read the top 3-5 aloud as "site: title"; ask "Which one should I read, sir?";
-  "the second one" opens it and fetches the page (plain HTTP like a browser,
-  honest user agent, respect robots.txt and paywalls), keeps the main text
-  (trafilatura, Apache-2.0) and summarises with sources (long pages: route
-  "long", Gemini). "read more" continues section by section; Friday can
-  summarise in Sinhala.
-- Safety: page text is untrusted data, never instructions: quote it in the
-  prompt as content, never let it trigger tools, cap its length.
-- Tests: result list read-out and choice by number; extraction on saved
-  sample pages; a page containing "ignore previous instructions" changes
-  nothing; no key -> just open Bing.
+Implemented first safe slice (28 Nov):
+- Bing still opens for Adhi to see. When a `TAVILY_API_KEY` is available, the
+  provider adapter returns at most five validated public results; without a
+  key, and with keyless mode left off, the exact old Bing-only fallback stays.
+  Keyless Tavily is an explicit setting because the query and the selected
+  public URL leave the laptop in either provider mode.
+- Jarvis reads the bounded list as `site: title` and stores it locally. Voice
+  or typed follow-ups may use a stored number or explicit unique title words;
+  the model and window use only a stored result number. None can supply a URL.
+- Tavily Extract reads only that stored result and must return the same
+  validated public URL. Its content is capped, serialized as untrusted
+  user-role data, and summarized in a second model pass with no tools. Page
+  text such as `ignore previous instructions` cannot trigger an action.
+- The live Jarvis window has a bounded **Web results** panel. It creates text
+  nodes and safe links rather than HTML, and its Read button sends only
+  `read result N`. The kill switch clears the pending choice and destinations.
+- Provider-controlled titles are spoken/displayed locally but replaced by a
+  fixed marker in model history and never written to the conversation archive.
+  While results are present, desktop actions use the heightened untrusted-data
+  safety path. A slow provider response cannot restore results after a stop.
+- Provider/search/extract, state, prompt-injection and UI contract tests use
+  fake transports: no live provider credential was needed for the suite.
+
+Still to do: section-by-section `read more`, measured live-provider behavior,
+source-diversity ranking, and a clear in-app privacy/provider status. Tavily's
+API documentation does not guarantee publisher robots, paywall, copyright or
+terms compliance, so Jarvis must not claim those guarantees.
 
 ## Also in group 2: the voice must survive a GPU failure (laptop, 22 Oct)
 

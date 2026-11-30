@@ -119,10 +119,11 @@ def explorer_app(settings, words=("The gearbox changes the ratio between engine 
     return app, camera, shown, client
 
 
-async def test_ask_for_a_car_taken_apart_and_your_hand_takes_it_apart(settings):
+@pytest.mark.parametrize("question", ["show me a car taken apart", "visualise a car in 3D"])
+async def test_ask_for_a_car_taken_apart_and_your_hand_takes_it_apart(settings, question):
     import asyncio
     app, camera, shown, client = explorer_app(settings)
-    reply = await app.handle_text("show me a car taken apart")
+    reply = await app.handle_text(question)
     assert reply.startswith("Here's the sports car, built inside like a Toyota Supra. Open your hand slowly")
     assert client.calls == 0
     kind, data = next(e for e in shown if e[0] == "explore")
@@ -141,11 +142,12 @@ async def test_ask_for_a_car_taken_apart_and_your_hand_takes_it_apart(settings):
     assert [d["model"]["id"] for k, d in shown if k == "explore"][-1] == "supercar"
 
 
-async def test_name_a_part_and_jarvis_pulls_it_out_and_explains_it(settings):
+@pytest.mark.parametrize("question", ["what's the gearbox?", "show the gearbox in the window"])
+async def test_name_a_part_and_jarvis_pulls_it_out_and_explains_it(settings, question):
     import asyncio
     app, camera, shown, client = explorer_app(settings)
     await app.handle_text("take the car apart")
-    assert await app.handle_text("what's the gearbox?") == ""
+    assert await app.handle_text(question) == ""
     for _ in range(50):
         await asyncio.sleep(0.01)
         if client.calls:
@@ -160,6 +162,23 @@ async def test_name_a_part_and_jarvis_pulls_it_out_and_explains_it(settings):
     app._window_ui({"explore": "pick", "part": "radiator", "model": ""})
     await asyncio.sleep(0.2)
     assert ("explore_cmd", {"action": "select", "part": "radiator"}) in shown
+
+
+async def test_a_visible_lesson_keeps_its_controls_after_leaving_the_explorer(settings):
+    import json
+
+    from test_lessons import PLAN, lesson_app
+
+    app, model, _, shown = lesson_app(settings, json.dumps(PLAN))
+    app._camera_factory = FakeCamera
+    await app.handle_text("show me a car taken apart")
+    await app.handle_text("Explain entropy visually")
+    await app._lesson_task
+    assert app.panel == "lesson" and app._explore["model"] == "sports_car"
+    assert await app.handle_text("next one") == "That was the last step."
+    assert app.panel == "lesson" and app._explore["model"] == "sports_car"
+    assert len(model.requests) == 1 and len([k for k, _ in shown if k == "explore"]) == 1
+    app._explore_close()
 
 
 async def test_the_explorer_owns_the_hand_and_closing_turns_the_camera_off(settings):

@@ -8,8 +8,23 @@ can't. It's weaker than gpt-oss-120b, and weaker still in Sinhala.
 
 Jarvis starts it by himself when he starts (`[ollama]` in
 `config/settings.toml`): `ollama serve` in the background, no window, its
-output in `logs/ollama.log`. It keeps running when Jarvis quits; idle, it holds
-no graphics memory (a model leaves the GPU five minutes after its last answer).
+output in `logs/ollama.log`. With `[ollama] stop_on_exit = true` (the default),
+Jarvis stops the server and model workers he started when he closes. A server
+already running before Jarvis starts belongs to another application and is left
+alone. Set `stop_on_exit = false` to deliberately keep a Jarvis-started server running.
+
+Closing Jarvis also cancels pending answers and model startup. The app window
+uses a short disconnect grace period so a page reload doesn't quit Jarvis.
+Ollama's separate tray app can keep its own server running after Jarvis closes;
+quit it from the Windows tray if you want that server stopped. A server launched
+by an older Jarvis process needs to be stopped once before the new ownership
+tracking can apply; new code cannot change an already running process's launch flags.
+
+The first answer can take longer while the model loads. Jarvis gives local
+models up to `[llm] local_timeout_s = 120` seconds between network reads and
+doesn't apply the short cloud first-chunk deadline to them. Stop still cancels
+a pending load request. Windows startup uses `CREATE_NO_WINDOW` on its own;
+combining it with `DETACHED_PROCESS` makes Windows ignore that flag.
 
 ## Installing it on D: (cmd)
 

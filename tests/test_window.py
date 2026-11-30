@@ -41,6 +41,36 @@ def test_the_page_and_the_state(view):
     assert data["state"]["mode"] == "idle" and data["history"][-1]["text"] == "open notepad"
 
 
+def test_request_trace_renderer_is_bounded_allowlisted_and_accessible(view):
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+
+    assert 'id="requestTrace"' in page and 'id="traceStages"' in page
+    assert 'role="status" aria-live="polite" aria-atomic="true"' in page
+    assert page.index('id="requestTrace"') < page.index("<h2>Actions</h2>")
+    assert "const TRACE_STAGE_LIMIT = 12;" in page
+    assert "trace.stages.slice(-TRACE_STAGE_LIMIT)" in page
+    assert "const stageLabel = TRACE_STAGE_LABELS[item.stage];" in page
+    assert "if (!stageLabel) continue;" in page
+    assert "const statusLabel = TRACE_STATUS_LABELS[item.status];" in page
+    assert "showTurnTrace(s.turn);" in page
+    assert "stagesBox.textContent = \"\";" in page
+    assert "innerHTML" not in page and "insertAdjacentHTML" not in page
+
+
+def test_web_results_renderer_is_bounded_safe_and_uses_index_selection(view):
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+
+    assert 'id="webResultsSection"' in page and 'id="webResults"' in page
+    assert "s.web_results) ? s.web_results.slice(0, 5)" in page
+    assert 'title.rel = "noopener noreferrer"' in page
+    assert "const phrase = `read result ${i + 1}`;" in page
+    assert "sendText(phrase)" in page and "read result ${i + 1}`" in page
+    assert 'webResults.textContent = "";' in page
+    assert "innerHTML" not in page and "insertAdjacentHTML" not in page
+
+
 def test_only_this_computer_and_only_reading(view):
     v, _, _, _ = view
     assert get(v, "/", host="evil.example.com")[0] == 403          # a DNS-rebinding page gets nothing
@@ -100,6 +130,28 @@ async def test_the_app_sends_what_was_said(settings, monkeypatch):
                                ("jarvis", {"text": "Hello, sir.", "speaker": "Jarvis"})]
     snap = app._snapshot()
     assert snap["speaker"] == "Jarvis" and snap["mode"] == "idle" and snap["timers"] == [] and snap["news"] == []
+    trace = snap["turn"]
+    assert set(trace) == {"id", "state", "kind", "elapsed_ms", "stages"}
+    assert trace["state"] == "completed" and trace["kind"] == "chat"
+    assert all(set(stage) == {"stage", "status", "elapsed_ms"} for stage in trace["stages"])
+
+
+def test_snapshot_exposes_at_most_five_bounded_web_results(settings):
+    from jarvis.knowledge.web_reader import SearchResult
+    from jarvis.tools.web import WebTools
+
+    results = [SearchResult(f"Result {n}", f"https://site{n}.example/story", f"site{n}.example", "Snippet")
+               for n in range(6)]
+    app = App(settings, Telemetry.disabled(), out=lambda *a, **k: None,
+              web=WebTools(opener=lambda _url: None, listed_web=results))
+
+    snapshot = app._snapshot()
+
+    assert len(snapshot["web_results"]) == 5
+    assert snapshot["web_results"][0] == {
+        "title": "Result 0", "url": "https://site0.example/story",
+        "source": "site0.example", "snippet": "Snippet",
+    }
 
 
 def test_jarvis_opens_only_its_own_pages(monkeypatch):
@@ -265,6 +317,108 @@ async def test_console_lines_still_work(settings):
     app._input = lambda prompt: next(lines)
     await asyncio.wait_for(app._keyboard_loop(asyncio.get_running_loop()), 3)
     assert app.history[-1]["content"] == "Hi."
+
+
+async def test_closing_jarvis_cancels_a_pending_window_answer(settings):
+    import asyncio
+
+    import pytest
+    from conftest import FakeClient
+    from jarvis.agent.llm import FallbackLLM, Provider
+
+    entered, cancelled = asyncio.Event(), asyncio.Event()
+
+    class WaitingClient(FakeClient):
+        async def create(self, *args, **kwargs):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", WaitingClient())]),
+              out=lambda *a, **k: None)
+    task = asyncio.create_task(app._window_line("Explain angular momentum"))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        app._request_quit()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 1)
+        assert cancelled.is_set() and not app._active_turns and app.archive.stats()["count"] == 0
+        await app._window_line("A late UI request after closing")
+        assert not app._active_turns
+    finally:
+        task.cancel()
+
+
+async def test_quitting_during_a_console_answer_finishes_run_and_cleans_owned_ollama(settings, monkeypatch):
+    import asyncio
+
+    from conftest import FakeClient
+    from jarvis.agent.llm import FallbackLLM, Provider
+
+    entered = asyncio.Event()
+
+    class WaitingClient(FakeClient):
+        async def create(self, *args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+    app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", WaitingClient())]),
+              out=lambda *a, **k: None)
+    closed = []
+    app._ollama = SimpleNamespace(close=lambda stop_on_exit: closed.append(stop_on_exit))
+    app.standin = None
+    monkeypatch.setattr(app, "_note_machine", lambda: None)
+    monkeypatch.setattr(app, "_start_window", lambda: None)
+    app._input = lambda prompt: "Explain inertia"
+    settings.raw.setdefault("gestures", {})["enabled"] = False
+    task = asyncio.create_task(app.run(enable_hotkey=False))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        app._request_quit()
+        await asyncio.wait_for(task, 2)
+        assert closed == [True] and not app._active_turns
+        assert app._ollama_start.done()
+    finally:
+        task.cancel()
+
+
+@pytest.mark.parametrize("external_cancel", [False, True])
+async def test_quitting_during_greeting_still_cleans_ollama(settings, monkeypatch, external_cancel):
+    import asyncio
+
+    from conftest import FakeClient
+    from jarvis.agent.llm import FallbackLLM, Provider
+
+    entered = asyncio.Event()
+
+    async def greeting():
+        entered.set()
+        await asyncio.Event().wait()
+
+    app = App(settings, Telemetry.disabled(), llm=FallbackLLM([Provider("f", "m", FakeClient())]),
+              out=lambda *a, **k: None)
+    closed = []
+    app._ollama = SimpleNamespace(close=lambda stop_on_exit: closed.append(stop_on_exit))
+    app.standin = None
+    monkeypatch.setattr(app, "_note_machine", lambda: None)
+    monkeypatch.setattr(app, "_start_window", lambda: None)
+    monkeypatch.setattr(app, "greet", greeting)
+    settings.raw.setdefault("gestures", {})["enabled"] = False
+    task = asyncio.create_task(app.run(enable_hotkey=False))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        if external_cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+        else:
+            app._request_quit()
+            await asyncio.wait_for(task, 2)
+        assert closed == [True] and app._ollama_start.done() and app._run_task is None
+    finally:
+        task.cancel()
 
 
 def test_the_page_tells_which_panel_and_gets_the_board():

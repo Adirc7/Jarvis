@@ -7,7 +7,7 @@
     ask first    delete_file (moves a file from Jarvis's folder to the recycle
                  folder, never deletes), sleep_pc, sign_out, restart_pc, shutdown_pc
                  (in 30 seconds, so "cancel the shutdown" still stops it): Jarvis
-                 asks, and a click, "yes" or a thumbs up confirms (tools/confirm.py)
+                 asks, and only the native confirmation button approves (tools/confirm.py)
 
 Files live in one folder, [tools] jarvis_folder (default ~/Documents/Jarvis):
 notes/, screenshots/ and recycle/. Every tool checks the real result
@@ -447,8 +447,9 @@ class DesktopTools:
                  verify=lambda a, r: True),                  # each undo checks its own result
         ]
 
-    def call(self, name: str, arguments: str = "{}", *, untrusted: bool = False, remote: bool = False):
-        return self.gate.call(name, arguments, untrusted=untrusted, remote=remote)
+    def call(self, name: str, arguments: str = "{}", *, untrusted: bool = False, remote: bool = False,
+             turn_id: str | None = None):
+        return self.gate.call(name, arguments, untrusted=untrusted, remote=remote, turn_id=turn_id)
 
     def names(self) -> set[str]:
         return set(self.registry.names())

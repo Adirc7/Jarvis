@@ -112,6 +112,32 @@ the safety gate.
 search queries for skills). Audio, video, landmarks, recordings and files in
 private folders stay on the laptop (D7, D25).
 
+### Turn traces and memory provenance (built)
+
+Every typed or spoken request now has one full UUID and one terminal outcome:
+`completed`, `cancelled`, or `failed`. The request records ordered stages such
+as received, transcribed, memory lookup, routing, model, tool, output and
+archive. Ordinary telemetry emitted while the request runs is bound to the
+same UUID, so overlapping or interrupted requests cannot be mixed together.
+The terminal trace is delayed until final memory/archive processing finishes,
+and it is written exactly once.
+
+The structured trace is metadata-only. It may contain language, character
+counts, timing, route, provider, tool name/status, preference keys and opaque
+local conversation-record IDs. It never contains transcript or reply text,
+prompts, retrieved excerpts, audio, tool arguments, file contents or keys.
+An opaque memory ID stops resolving after `/forget`; the trace cannot recreate
+the deleted conversation. Failed, cancelled and interrupted replies are not
+archived or used by the personalization learner.
+
+The desktop window receives an even smaller live projection: the opaque turn
+ID, active or terminal state, a fixed request kind, total elapsed time, and the
+ordered stage name/status/timing. Stage data and ordinary telemetry payloads
+are never copied into that projection. The window therefore cannot reveal a
+prompt, transcript, path, tool argument, retrieved memory, result text or raw
+error through its request-trace panel, even though the local diagnostic trace
+contains additional approved metadata.
+
 ## 4. The models
 
 | Job | Model | Runs on | Status | Input, then output |
@@ -265,7 +291,7 @@ thumbs up or down) updates the counts. Later the counts are kept per
 emotional state (a **contextual bandit**). It never leaves the range you
 allow, and real distress always gets a supportive reply.
 
-## 9. Safety: the gate (planned, Phase 2, D25)
+## 9. Safety: the gate (built foundation, Phase 2, D25)
 
 ```mermaid
 flowchart LR
@@ -292,8 +318,43 @@ flowchart LR
 - **Voice can cancel but never confirm;** the confirm box's buttons are
   written by code from the exact action, and typed alternatives go back
   through the gate.
+- **Every gated attempt has an opaque action ID.** Its local action-log rows
+  carry the originating request's turn ID, while the request trace keeps only
+  the action ID, fixed tool/tier labels, confirmation method and verification
+  result. The UI never reads whole action-log rows because those intentionally
+  contain bounded arguments and result summaries for local auditing.
 - **Measured:** verified and claimed completion side by side, and zero
   unsafe actions on a safety test set with booby-trapped files.
+
+### Public web search and read boundary (built first slice)
+
+The browser display and Jarvis's readable data are separate. A Bing search may
+open for the user, while an optional Tavily adapter returns a bounded list for
+Jarvis. With no Tavily key and no explicit keyless opt-in, Jarvis keeps the old
+Bing-only behavior.
+
+```text
+query -> Tavily Search -> validate/cap five public results -> store locally
+      -> user selects result number -> Tavily Extract of that stored URL
+      -> cap article -> serialized untrusted user data -> answer with no tools
+```
+
+- Search results are selected by local index, never by a URL from the model or
+  page. Public URL validation rejects credentials, unusual ports, localhost,
+  private/link-local addresses and unsafe DNS answers.
+- The selected page's title, source, URL and text remain data. They never enter
+  the system role, and the grounding pass receives no computer tools.
+- Result titles may be spoken and shown locally, but only a fixed result-count
+  marker enters assistant history; the raw list is not conversation-archived.
+  Stored results also put any proposed desktop action on the untrusted path.
+- Telemetry records fixed tool labels, source host and character counts, not
+  the query, article body, credential or full URL.
+- The local window renders at most five results with `textContent`; its Read
+  control sends only an index. Cancellation, expiry and the kill switch clear
+  active result choices, including results returned after a stop was pressed.
+- Both keyed and explicit keyless modes disclose the query and selected public
+  URL to Tavily. Provider extraction is not proof of robots, paywall,
+  copyright or publisher-terms compliance.
 
 ## 10. Skills
 

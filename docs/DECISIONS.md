@@ -371,4 +371,11 @@ setting later if wanted); palm while idle doing anything beyond the video.
 **Idea:** Adhi, 2026-10-24 (double clap, palm with the right hand, pausing
 YouTube by hand).
 
-**Changed 4 Nov (Adhi's choice):** risky actions can now be confirmed by voice (a plain "yes" / "ඔව්" with push-to-talk or typed on this PC) or a thumbs up held for a second, as well as a click; a muddled answer counts as no, and only while Jarvis is asking. The double clap and the palm still never confirm; three claps open Jarvis when he isn't running (docs/PC_ACTIONS.md).
+**Changed 4 Nov (historical, superseded):** risky actions were temporarily allowed to be confirmed by
+voice, normal typing or a thumbs up as well as a click.
+
+**Superseded 21 Nov (safety hardening):** risky actions now require the **Yes, do it** button in the
+native confirmation window. Voice, ordinary conversation typing, gestures, phone input and the future
+virtual mouse may cancel but never approve. The gate verifies the approval source and fails closed when
+it is missing or untrusted. This restores D25's original click-only boundary while keeping spoken and
+gesture cancellation convenient (docs/PC_ACTIONS.md).

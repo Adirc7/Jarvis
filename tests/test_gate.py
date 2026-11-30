@@ -2,9 +2,11 @@
 
 import json
 import os
+import threading
 
 import pytest
 
+from jarvis.tools.confirm import Asker
 from jarvis.tools.gate import ActionLog, Gate, schema_problems
 from jarvis.tools.registry import Registry, Result, Tier, Tool
 
@@ -39,11 +41,13 @@ def world(tmp_path):
     allowed.mkdir()
     fake = Fake()
     asked = []
-    answer = {"click": True}
+    answer = {"click": True, "how": "click"}
 
     def confirm(tool, args, words):
         asked.append(words)
+        confirm.last_how = answer["how"]
         return answer["click"]
+    confirm.last_how = None
 
     registry = Registry([
         fake.tool("open_app", Tier.JUST_DO, {"type": "object", "properties": {
@@ -142,7 +146,7 @@ def test_do_and_log_asks_when_the_turn_holds_outside_text_or_comes_from_the_phon
     assert len(asked) == 2 and len(fake.ran) == 1
 
 
-def test_ask_first_runs_only_after_a_click(world):
+def test_ask_first_runs_only_after_a_trusted_click(world):
     gate, fake, asked, answer, allowed, *_ = world
     target = {"path": str(allowed / "old.txt")}
     answer["click"] = False
@@ -150,6 +154,34 @@ def test_ask_first_runs_only_after_a_click(world):
     answer["click"] = True
     assert gate.call("delete_file", target).acted and fake.ran[-1][0] == "delete_file"
     assert asked == ["Move old.txt to Jarvis's recycle folder"] * 2       # the code's words, not the model's
+
+
+@pytest.mark.parametrize("source", ["voice", "typed", "thumbs up", "virtual_mouse", None])
+def test_untrusted_or_unknown_approval_sources_fail_closed(world, source):
+    gate, fake, _, answer, allowed, logs, _ = world
+    answer.update(click=True, how=source)
+    out = gate.call("delete_file", {"path": str(allowed / "old.txt")})
+    entry = log_lines(logs)[-1]
+    assert out.status == "cancelled" and fake.ran == []
+    assert entry["confirmation_source"] == source
+    assert entry["rejected_confirmation"] is True
+
+
+def test_missing_confirmation_provenance_never_defaults_to_click(world):
+    gate, fake, _, _, allowed, logs, _ = world
+    gate.confirm = lambda tool, args, words: True
+    out = gate.call("delete_file", {"path": str(allowed / "old.txt")})
+    assert out.status == "cancelled" and fake.ran == []
+    assert log_lines(logs)[-1]["confirmation_source"] is None
+
+
+def test_untrusted_text_cannot_use_an_untrusted_approval_source_for_do_and_log(world):
+    gate, fake, _, answer, allowed, logs, _ = world
+    answer.update(click=True, how="virtual_mouse")
+    note = {"path": str(allowed / "a.txt"), "text": "from untrusted content"}
+    out = gate.call("create_note", note, untrusted=True)
+    assert out.status == "cancelled" and fake.ran == []
+    assert log_lines(logs)[-1]["rejected_confirmation"] is True
 
 
 def test_without_a_confirm_box_ask_first_never_runs(world):
@@ -163,6 +195,122 @@ def test_the_kill_switch_stops_it_before_it_runs(world):
     gate, fake, *_ = world
     gate.stopped = lambda: True
     assert gate.call("open_app", '{"name": "chrome"}').status == "cancelled" and fake.ran == []
+
+
+def test_action_and_turn_ids_link_approved_cancelled_stopped_and_refused_calls(world):
+    gate, fake, _, answer, allowed, logs, _ = world
+    turn_id = "turn-opaque-123"
+
+    approved = gate.call("delete_file", {"path": str(allowed / "old.txt")}, turn_id=turn_id)
+    answer["click"] = False
+    cancelled = gate.call("delete_file", {"path": str(allowed / "later.txt")}, turn_id=turn_id)
+    gate.stopped = lambda: True
+    stopped = gate.call("open_app", {"name": "chrome"}, turn_id=turn_id)
+    refused = gate.call("not_registered", {}, turn_id=turn_id)
+
+    rows = log_lines(logs)[-4:]
+    outcomes = [approved, cancelled, stopped, refused]
+    assert [row["decision"] for row in rows] == ["ran", "cancelled", "stopped", "refused"]
+    assert all(row["turn_id"] == turn_id for row in rows)
+    assert all(row["action_id"] == outcome.action_id for row, outcome in zip(rows, outcomes, strict=True))
+    assert len({outcome.action_id for outcome in outcomes}) == 4
+    assert approved.confirmed_by == "click" and approved.verified is True
+    assert approved.tier == Tier.ASK_FIRST.value
+    assert cancelled.confirmed_by == "click" and cancelled.tier == Tier.ASK_FIRST.value
+    assert stopped.tier == Tier.JUST_DO.value
+    assert refused.tier == ""
+    assert fake.ran == [("delete_file", {"path": str((allowed / "old.txt").resolve())})]
+
+
+def test_two_actions_in_one_turn_have_distinct_action_ids(world):
+    gate, _, _, _, _, logs, _ = world
+    turn_id = "turn-shared"
+
+    first = gate.call("open_app", {"name": "chrome"}, turn_id=turn_id)
+    second = gate.call("set_volume", {"percent": 20}, turn_id=turn_id)
+
+    rows = log_lines(logs)[-2:]
+    assert first.action_id and second.action_id and first.action_id != second.action_id
+    assert [row["turn_id"] for row in rows] == [turn_id, turn_id]
+    assert [row["action_id"] for row in rows] == [first.action_id, second.action_id]
+
+
+def test_existing_three_argument_confirm_callback_stays_supported(world):
+    gate, fake, asked, _, allowed, _, _ = world
+
+    outcome = gate.call("delete_file", {"path": str(allowed / "old.txt")}, turn_id="turn-legacy")
+
+    assert outcome.acted and outcome.confirmed_by == "click"
+    assert asked == ["Move old.txt to Jarvis's recycle folder"]
+    assert fake.ran[-1][0] == "delete_file"
+
+
+def test_asker_pending_context_is_safe_and_exists_only_while_waiting():
+    entered = threading.Event()
+    release = threading.Event()
+
+    def show(words, timeout_s, state):
+        entered.set()
+        assert release.wait(timeout=2)
+        return False
+
+    asker = Asker(show)
+    tool = Tool("delete_file", "delete", {}, Tier.ASK_FIRST, lambda args: Result(True, "done"))
+    result = {}
+    worker = threading.Thread(
+        target=lambda: result.update(answer=asker.ask_for_action(
+            tool,
+            {"path": "C:/private/sentinel.txt"},
+            "Delete private sentinel wording",
+            turn_id="turn-safe",
+            action_id="action-safe",
+        ))
+    )
+
+    worker.start()
+    assert entered.wait(timeout=2)
+    context = asker.pending_context
+    assert context == {
+        "turn_id": "turn-safe",
+        "action_id": "action-safe",
+        "tool": "delete_file",
+        "tier": Tier.ASK_FIRST.value,
+    }
+    assert set(context) == {"turn_id", "action_id", "tool", "tier"}
+    assert "private" not in repr(context).lower()
+    assert asker.answer(False, "typed") is True
+    release.set()
+    worker.join(timeout=3)
+
+    assert not worker.is_alive()
+    assert result == {"answer": False}
+    assert asker.pending_context is None
+    assert asker.waiting is None
+
+
+def test_action_log_serializes_concurrent_writes_as_complete_json_lines(tmp_path):
+    log = ActionLog(tmp_path / "logs")
+    ids: list[str] = []
+    ids_lock = threading.Lock()
+
+    def write(index):
+        action_id = log.write(turn_id=f"turn-{index % 4}", tool="parallel", args={"index": index},
+                              tier=Tier.JUST_DO.value, decision="ran")
+        with ids_lock:
+            ids.append(action_id)
+
+    workers = [threading.Thread(target=write, args=(index,)) for index in range(40)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=3)
+
+    assert all(not worker.is_alive() for worker in workers)
+    rows = log_lines(tmp_path / "logs")
+    assert len(rows) == 40
+    assert len(ids) == len(set(ids)) == 40
+    assert {row["action_id"] for row in rows} == set(ids)
+    assert all(row["decision"] == "ran" for row in rows)
 
 
 # ---- verify, failures, log and undo ---------------------------------------------------
