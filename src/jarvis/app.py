@@ -38,7 +38,7 @@ from typing import Any
 
 from .agent.llm import FallbackLLM, LLMUnavailable, ToolCall, configured_providers
 from .agent.local_model import ManagedOllama
-from .agent.router import KeywordRouter, Router
+from .agent.router import KeywordRouter, RouteDecision, Router
 from .bus import EventBus
 from .config import Settings
 from .events import (
@@ -65,6 +65,7 @@ from .memory.archive import ConversationArchive, personal_recall
 from .persona import Persona
 from .runtime.context import TurnStage
 from .said import said, unavailable
+from .skills import BUILTIN_SKILLS_ROOT, Skill, SkillCatalog, SkillCatalogError, SkillDecision, SkillSelector
 from .state import CancelToken, Mode, SharedState
 from .telemetry import Telemetry, Turn
 from .tools.desk_phrases import words_for
@@ -259,7 +260,7 @@ ARCHIVE_DATA_POLICY = (
 TIMER_DONE = {"en": "Time's up{label}, {address}.", "si": "වෙලාව හරි{label}.", "ta": "நேரம் முடிந்தது{label}."}
 DESK_WORDS = re.compile(
     r"\bopen\b|launch|start|volume|louder|quieter|mute|sound|screenshot|screen ?shot|timer|remind|minutes|"
-    r"\bnote\b|write down|delete|remove|undo|sadde|wadi|adu|ටයිමර්|සද්ද|ශබ්ද|නෝට්|ඕපන්|"
+    r"\bnote\b|write down|jot down|delete|remove|undo|sadde|wadi|adu|ටයිමර්|සද්ද|ශබ්ද|නෝට්|ඕපන්|"
     r"shut ?down|turn off|power off|switch off|restart|reboot|\bsleep\b|\block\b|sign out|log ?off|log out|"
     r"\boff karanna|restart karanna|lock karanna|arinna|ඕෆ්|ෂට්ඩවුන්|රීස්ටාට්|ලොක්|නිදි|අරින්න", re.IGNORECASE)
 # In English; said in the language of the turn (said.py).
@@ -340,6 +341,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         desk: DesktopTools | None = None,
         info: InfoTools | None = None,
         matlab: MatlabTools | None = None,
+        skill_catalog: SkillCatalog | None = None,
     ):
         self.settings = settings
         self.persona = persona or Persona.load()
@@ -428,6 +430,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self.matlab.show_board = self._board_from_tool
         telemetry.log("matlab_engine", engine=self.matlab.engine.name if self.matlab is not None else None,
                       exe=str(self.matlab.engine.exe) if self.matlab is not None else None)
+        self.skill_catalog, self.skill_selector = self._load_skills(skill_catalog)
         self.recent_info: tuple[float, str] | None = None     # (when, what was fetched) for follow-ups
         self.view = None                                       # the window (ui/server.py), started by run()
         self.state.empathy = self.persona.default_mode
@@ -534,6 +537,37 @@ class App(LessonMode, ExploreMode, ProblemMode):
                            ask_first=bool(self.settings.get("matlab.confirm", True)),
                            timeout_s=float(self.settings.get("matlab.timeout_s", 120)))
 
+    def _known_skill_tool_names(self) -> set[str]:
+        """All built-in tool names a packaged skill may request, available or not this session."""
+        names = {name for group in TOOL_GROUPS.values() for name in group}
+        names.update(spec["function"]["name"] for spec in TOOL_SPECS)
+        names.update({LESSON_SPEC["function"]["name"], SOLVE_SPEC["function"]["name"], "run_matlab"})
+        if self.desk is not None:
+            names.update(self.desk.registry.names())
+        if self.info is not None:
+            names.update(self.info.registry.names())
+        if self.matlab is not None:
+            names.update(self.matlab.names())
+        return names
+
+    def _load_skills(self, supplied: SkillCatalog | None) -> tuple[SkillCatalog, SkillSelector]:
+        """Load only packaged, declarative skills; any defect disables them without stopping Jarvis."""
+        if not self.settings.get("skills.enabled", True):
+            catalog = SkillCatalog()
+            return catalog, SkillSelector(catalog)
+        try:
+            catalog = supplied or SkillCatalog.load(BUILTIN_SKILLS_ROOT, self._known_skill_tool_names())
+            selector = SkillSelector(catalog, min_confidence=self.settings.get("skills.min_confidence", 0.6))
+        except (OSError, TypeError, ValueError, SkillCatalogError) as exc:
+            self.telemetry.log("skill_catalog_error", error_type=type(exc).__name__)
+            self.out("[skills] built-in catalog unavailable; carrying on without skills.")
+            catalog = SkillCatalog()
+            selector = SkillSelector(catalog)
+        else:
+            self.telemetry.log("skill_catalog", count=len(catalog.skills),
+                               names=[skill.name for skill in catalog.skills])
+        return catalog, selector
+
     def _board_from_tool(self, board: dict) -> bool:
         """A tool's board (MATLAB's code, output and figures): served at /board like the others."""
         if self.info is not None:
@@ -589,6 +623,11 @@ class App(LessonMode, ExploreMode, ProblemMode):
         prompt += self._personalization_note(question)
         return prompt
 
+    @staticmethod
+    def _skill_prompt(skill: Skill) -> str:
+        """Frame reviewed, packaged skill guidance as trusted system instructions."""
+        return f"Active skill: {skill.name}. Follow these local project instructions:\n{skill.instructions}"
+
     def _archive_context(self, question: str) -> str:
         """Retrieve bounded historical records as data, never system-role prompt text."""
         turn = self.telemetry.current_turn()
@@ -598,7 +637,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
         if question and self.archive is not None:
             try:
                 context, memory_refs = self.archive.prompt_context(question,
-                    budget=max(1000, int(self.settings.get("memory.context_chars", 4000))))
+                    budget=max(1000, int(self.settings.get("memory.context_chars", 4000))),
+                    exclude_session=self.telemetry.session_id)
                 retrieval_status = "completed"
             except (OSError, sqlite3.Error) as exc:
                 retrieval_status = "failed"
@@ -1120,6 +1160,14 @@ class App(LessonMode, ExploreMode, ProblemMode):
         extra: dict[str, Any] = {}
         model_route = decision.route
         notes, specs, groups = self._tools_for(text, decision.route)
+        skill_decision = self._skill_for_turn(text, decision, groups)
+        active_skill = skill_decision.skill if skill_decision is not None else None
+        if active_skill is not None:
+            system += "\n\n" + self._skill_prompt(active_skill)
+            notes, specs, groups = self._restrict_skill_tools(notes, specs, groups, active_skill)
+            self.telemetry.log("skill_selected", name=active_skill.name, reason=skill_decision.reason,
+                               confidence=skill_decision.confidence)
+        offered_tool_names: frozenset[str] = frozenset()
         if specs and not archive_context:
             # The fixed rules missed it, but it may still be a YouTube/Bing request
             # in other words ("the Luffy one you mentioned"): the model can act,
@@ -1128,6 +1176,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
             # and the knowledge tools the request is about.
             system += notes
             extra["tools"] = specs
+            offered_tool_names = frozenset(self._tool_name(spec) for spec in specs)
             if "matlab" in groups and self._wants_matlab_run(text):
                 # Asked to do it in MATLAB: the model must call run_matlab (1 Nov: asked to solve and plot in
                 # MATLAB, it answered "One moment, sir.", then "Done, I've plotted it" with nothing run, then
@@ -1227,7 +1276,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self._cancelled(turn, "during_reply")
             return reply
         if calls:
-            return await self._model_tools(text, calls, turn, token, decision.route)
+            return await self._model_tools(text, calls, turn, token, decision.route, active_skill,
+                                           offered_tool_names)
         if self.web is not None and self.web.web_results():
             self.web.clear_search()          # an ordinary answer supersedes the old result choice
         self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
@@ -1402,6 +1452,62 @@ class App(LessonMode, ExploreMode, ProblemMode):
             return "off"
         return str(value).lower()
 
+    @staticmethod
+    def _tool_name(spec: dict[str, Any]) -> str:
+        return str(spec.get("function", {}).get("name", ""))
+
+    @staticmethod
+    def _group_tool_names(group: str) -> set[str]:
+        if group in TOOL_GROUPS:
+            return set(TOOL_GROUPS[group])
+        return {
+            "visual": {LESSON_SPEC["function"]["name"]},
+            "problem": {SOLVE_SPEC["function"]["name"]},
+            "matlab": {"run_matlab"},
+        }.get(group, set())
+
+    def _tool_offer_notes(self, offered_names: set[str], groups: set[str]) -> str:
+        """Describe only tools whose schemas are actually present in this model request."""
+        notes = ""
+        web_names = {self._tool_name(spec) for spec in TOOL_SPECS}
+        if self.web is not None and offered_names & web_names:
+            notes += "\n\n" + TOOLS_NOTE.format(state=self.web.state_note())
+        desk_names = set(self.desk.registry.names()) if self.desk is not None else set()
+        if offered_names & desk_names:
+            notes += "\n\n" + DESK_NOTE
+        if groups:
+            group_notes = {**GROUP_NOTES, "visual": LESSON_NOTE, "problem": SOLVE_NOTE,
+                    "matlab": (f"run_matlab to write and run MATLAB code ({self.matlab.engine.name if self.matlab else ''})"
+                               " for MATLAB, numerical solutions and simulations; the user clicks to approve each "
+                               "run, and the code, output and figures show on the board. Never say you ran or "
+                               "plotted something unless run_matlab did it, and never read code aloud: it goes "
+                               "in run_matlab")}
+            notes += ("\n\nKnowledge tools this turn: " + "; ".join(group_notes[g] for g in sorted(groups))
+                      + ". Several at once is fine.")
+        return notes
+
+    def _skill_for_turn(self, text: str, decision: RouteDecision, groups: set[str]) -> SkillDecision | None:
+        """Use route-only matches only when the turn has no conflicting action or knowledge domain."""
+        selected = self.skill_selector.select(decision)
+        if selected is None or not selected.reason.startswith("route "):
+            return selected
+        if ((self.desk is not None and DESK_WORDS.search(text))
+                or (self.web is not None and TOOL_WORDS.search(text))):
+            return None
+        if any(not (selected.skill.tool_names & self._group_tool_names(group)) for group in groups):
+            return None
+        return selected
+
+    def _restrict_skill_tools(self, _notes: str, specs: list[dict[str, Any]], groups: set[str],
+                              skill: Skill) -> tuple[str, list[dict[str, Any]], set[str]]:
+        """A skill may narrow an existing offer; it can never add a tool or change its gate."""
+        filtered = [spec for spec in specs if self._tool_name(spec) in skill.tool_names]
+        offered_names = {self._tool_name(spec) for spec in filtered}
+        filtered_groups = {
+            group for group in groups if offered_names & self._group_tool_names(group)
+        }
+        return self._tool_offer_notes(offered_names, filtered_groups), filtered, filtered_groups
+
     def _tools_for(self, text: str, route: str) -> tuple[str, list[dict[str, Any]], set[str]]:
         """The tools to offer this turn, with their notes: the web and PC tools when the words
         suggest them, and only the knowledge groups the request is about ([tools] model_tools:
@@ -1411,12 +1517,10 @@ class App(LessonMode, ExploreMode, ProblemMode):
             return "", [], set()
         every = mode == "always"
         by_words = mode == "likely"                 # web and PC tools only with a word for them
-        notes, specs = "", []
+        specs = []
         if self.web is not None and (not by_words or self._offer_tools(text)):
-            notes += "\n\n" + TOOLS_NOTE.format(state=self.web.state_note())
             specs += TOOL_SPECS
         if self.desk is not None and (not by_words or DESK_WORDS.search(text)):
-            notes += "\n\n" + DESK_NOTE
             specs += self.desk.registry.specs()
         groups: set[str] = set()
         if self.info is not None:
@@ -1447,16 +1551,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 dropped = {"show_on_board", "check_maths", "show_lesson", "solve_problem"}
                 specs = [sp for sp in specs if sp["function"]["name"] not in dropped]
                 groups -= {"maths", "visual", "problem"}
-        if groups:
-            group_notes = {**GROUP_NOTES, "visual": LESSON_NOTE, "problem": SOLVE_NOTE,
-                    "matlab": (f"run_matlab to write and run MATLAB code ({self.matlab.engine.name if self.matlab else ''})"
-                               " for MATLAB, numerical solutions and simulations; the user clicks to approve each "
-                               "run, and the code, output and figures show on the board. Never say you ran or "
-                               "plotted something unless run_matlab did it, and never read code aloud: it goes "
-                               "in run_matlab")}
-            notes += ("\n\nKnowledge tools this turn: " + "; ".join(group_notes[g] for g in sorted(groups))
-                      + ". Several at once is fine.")
-        return notes, specs, groups
+        offered_names = {self._tool_name(spec) for spec in specs}
+        return self._tool_offer_notes(offered_names, groups), specs, groups
 
     def _matlab_named_last(self) -> bool:
         """Is this a follow-up to a MATLAB job? The last request named MATLAB or Octave ("...in MATLAB",
@@ -1575,7 +1671,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
         turn.step(TurnStage.TOOL, status=str(getattr(outcome, "status", "failed")), **fields)
 
     async def _model_tools(self, text: str, calls: list[ToolCall], turn: Turn, token: CancelToken,
-                           route: str = "general") -> str:
+                           route: str = "general", skill: Skill | None = None,
+                           allowed_tool_names: frozenset[str] | None = None) -> str:
         """Do what the model chose (WebTools and the gate check every argument), then say it.
         When a knowledge tool fetched something, the model answers from it (a second pass)."""
         loop = asyncio.get_running_loop()
@@ -1586,6 +1683,11 @@ class App(LessonMode, ExploreMode, ProblemMode):
         for call in calls:
             if token.cancelled:
                 break
+            if allowed_tool_names is not None and call.name not in allowed_tool_names:
+                self.telemetry.log("model_tool", name=call.name, ok=False, status="refused",
+                                   reasons=["not_offered"])
+                turn.step(TurnStage.TOOL, status="refused", name=call.name, reason_code="not_offered")
+                continue
             had_web_results = bool(self.web is not None and self.web.web_results())
             if self.web is not None and call.name != "read_web_result" and had_web_results:
                 self.web.clear_search()      # a different model action supersedes the old choice
@@ -1696,7 +1798,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         if fetched and not token.cancelled:
             if all(kind == "matlab" for kind, _ in fetched):
                 route = "teach"                     # explaining what MATLAB did is teaching, not writing code
-            return await self._answer_from(text, fetched, turn, token, route)
+            return await self._answer_from(text, fetched, turn, token, route, skill)
         if done is None:                     # arguments that didn't check out: nothing was done
             done = WebTools._replier(lang.code, self.persona.address)("couldnt", "model_tool_failed")
         return await self._tool_reply(text, done, turn, token)
@@ -1847,7 +1949,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         return await self._answer_from(text, [("web", self._web_article_block(article))], turn, token, route)
 
     async def _answer_from(self, text: str, fetched: list[tuple[str, str]], turn: Turn, token: CancelToken,
-                           route: str) -> str:
+                           route: str, skill: Skill | None = None) -> str:
         """The second pass: the model answers the question from what the tools fetched."""
         lang = self.lang.current
         kinds = list(dict.fromkeys(kind for kind, _ in fetched))
@@ -1855,6 +1957,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self.recent_info = (time.monotonic(), data)
         self.recent_kinds = kinds
         system = self.system_prompt(text)
+        if skill is not None:
+            system += "\n\n" + self._skill_prompt(skill)
         archive_context = self._archive_context(text)
         system = (system + "\n\n" + " ".join(ANSWER_NOTES.get(k, "") for k in kinds)
                   + "\n\n" + FETCHED_DATA_POLICY + " This material was fetched for the current question.")

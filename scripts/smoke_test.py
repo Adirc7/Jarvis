@@ -218,6 +218,37 @@ def check_whisper(model, audio, settings: Settings, r: Report, tel: Telemetry):
     return audio
 
 
+def run_whisper_check(settings: Settings, model_name: str, cuda_devices: int, audio,
+                      r: Report, tel: Telemetry):
+    """Load and exercise Whisper, retrying on CPU if CUDA fails at first inference.
+
+    CTranslate2 can construct a CUDA model before discovering that a runtime DLL
+    is missing.  The application already falls back around a real transcription;
+    the laptop smoke test must do the same instead of aborting its remaining checks.
+    """
+    model = load_whisper(settings, model_name, cuda_devices, r)
+    if model is None:
+        return None, audio
+    try:
+        return model, check_whisper(model, audio, settings, r, tel)
+    except Exception as exc:
+        cuda_requested = cuda_devices > 0 and settings.get("stt.device", "cuda") == "cuda"
+        if not cuda_requested:
+            r.add("whisper runtime", "FAIL", f"{type(exc).__name__}: {str(exc)[:160]}")
+            return None, audio
+        r.add("whisper runtime (cuda)", "WARN",
+              f"{type(exc).__name__}: {str(exc)[:140]}; retrying on CPU")
+
+    model = load_whisper(settings, model_name, 0, r)
+    if model is None:
+        return None, audio
+    try:
+        return model, check_whisper(model, audio, settings, r, tel)
+    except Exception as exc:
+        r.add("whisper runtime (cpu)", "FAIL", f"{type(exc).__name__}: {str(exc)[:160]}")
+        return None, audio
+
+
 # --------------------------------------------------------------------------
 # 5-6. Camera + MediaPipe, alone and together with Whisper
 # --------------------------------------------------------------------------
@@ -484,8 +515,9 @@ def check_voices(settings: Settings, play: bool, r: Report, tel: Telemetry) -> N
 
 
 # --------------------------------------------------------------------------
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Jarvis smoke test")
+    ap.add_argument("--no-env", action="store_true", help="do not read API keys from .env")
     ap.add_argument("--no-mic", action="store_true")
     ap.add_argument("--no-camera", action="store_true")
     ap.add_argument("--no-llm", action="store_true")
@@ -495,11 +527,11 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=10, help="seconds per camera test")
     ap.add_argument("--whisper-model", default=None, help="override [stt].model, e.g. large-v3-turbo")
     ap.add_argument("--show", action="store_true", help="show the camera with hand landmarks")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    settings = load_settings()
+    settings = load_settings(load_env=False) if args.no_env else load_settings()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     log_dir = settings.path("telemetry.dir", "logs")
     tel = Telemetry(log_dir / f"smoke-{stamp}.jsonl")
@@ -509,9 +541,8 @@ def main() -> int:
     n_cuda = check_gpu(r)
 
     audio = None if args.no_mic else record_mic(args.record, r)
-    model = load_whisper(settings, args.whisper_model or settings.get("stt.model", "small"), n_cuda, r)
-    if model is not None:
-        audio = check_whisper(model, audio, settings, r, tel)
+    model_name = args.whisper_model or settings.get("stt.model", "small")
+    model, audio = run_whisper_check(settings, model_name, n_cuda, audio, r, tel)
 
     if not args.no_camera:
         baseline = check_camera(settings, args.seconds, args.show, r, tel)

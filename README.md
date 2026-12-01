@@ -68,6 +68,10 @@ Measurements: [docs/RESULTS.md](docs/RESULTS.md).
   Whisper; a hedged hint to the LLM only when it's sure; `/mood <label>` to
   correct it (features only, never audio).
 - **Natural timing**: a short "mm, one moment" only when a reply is slow.
+- **Trusted Study skill**: a packaged, declarative `SKILL.md` adds reviewed
+  tutoring guidance on maths and teaching turns. A skill can only remove
+  tools from the normal offer; every remaining action still uses the same
+  registry, safety gate and confirmation rules.
 - **Three languages**: English, Sinhala, Tamil. "Switch to Tamil",
   "සිංහලෙන් කතා කරන්න", or `/lang si`. Each language has its own speech
   model and voice.
@@ -253,6 +257,7 @@ notepad .env
 uv run jarvis --voice                           # talk to Jarvis (hold the push-to-talk key)
 uv run jarvis                                   # text chat
 uv run jarvis --window                          # bring up the window of the Jarvis already running
+uv run jarvis --voice --no-env --no-open-window --no-ollama --no-hotkey  # isolated local voice check
 uv run jarvis --carry-out                       # pack him up for a new PC (see Setup)
 uv run python scripts/smoke_test.py --show      # check mic, camera, GPU, models, voices
 uv run python scripts/voice_preview.py --play   # hear the candidate voices
