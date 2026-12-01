@@ -72,3 +72,44 @@ def test_smoke_test_no_env_flag_is_forwarded_without_hardware(settings, tmp_path
     ])
 
     assert result == 0 and loaded == [{"load_env": False}]
+
+
+def test_smoke_whisper_runtime_failure_retries_on_cpu(settings, monkeypatch):
+    cuda_model, cpu_model, audio = object(), object(), object()
+    loads = []
+
+    def load(_settings, _name, cuda_devices, _report):
+        loads.append(cuda_devices)
+        return cuda_model if cuda_devices else cpu_model
+
+    def check(model, heard, _settings, _report, _telemetry):
+        if model is cuda_model:
+            raise RuntimeError("cublas64_12.dll is missing")
+        assert model is cpu_model and heard is audio
+        return "cpu transcript audio"
+
+    monkeypatch.setattr(smoke_test, "load_whisper", load)
+    monkeypatch.setattr(smoke_test, "check_whisper", check)
+    report = smoke_test.Report()
+
+    model, checked = smoke_test.run_whisper_check(
+        settings, "small", 1, audio, report, smoke_test.Telemetry.disabled())
+
+    assert model is cpu_model and checked == "cpu transcript audio" and loads == [1, 0]
+    assert any(row["check"] == "whisper runtime (cuda)" and row["status"] == "WARN"
+               for row in report.rows)
+
+
+def test_smoke_whisper_cpu_failure_is_reported_without_crashing(settings, monkeypatch):
+    audio = object()
+    monkeypatch.setattr(smoke_test, "load_whisper", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(smoke_test, "check_whisper",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("CPU failed")))
+    report = smoke_test.Report()
+
+    model, checked = smoke_test.run_whisper_check(
+        settings, "small", 1, audio, report, smoke_test.Telemetry.disabled())
+
+    assert model is None and checked is audio
+    assert [row["check"] for row in report.rows] == ["whisper runtime (cuda)", "whisper runtime (cpu)"]
+    assert report.rows[-1]["status"] == "FAIL"
