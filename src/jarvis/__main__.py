@@ -105,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description=__doc__.split("\n\n")[0])
     parser.add_argument("--voice", action="store_true", help="push-to-talk voice mode")
     parser.add_argument("--no-hotkey", action="store_true", help="don't register global hotkeys")
+    parser.add_argument("--no-env", action="store_true", help="do not read API keys from .env")
+    parser.add_argument("--no-open-window", action="store_true",
+                        help="run the local UI server without opening a browser window")
+    parser.add_argument("--no-ollama", action="store_true",
+                        help="do not start or stop the local Ollama server")
     parser.add_argument("--window", action="store_true", help="open the window of the Jarvis already running")
     parser.add_argument("--carry-out", nargs="?", const="", metavar="PATH",
                         help="pack Jarvis's memory, notes and your trained model into one file, for a new PC")
@@ -113,10 +118,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")   # Sinhala and Tamil in the Windows console
-    settings = load_settings()
+    settings = load_settings(load_env=False) if args.no_env else load_settings()
+    if args.no_open_window:
+        settings.raw.setdefault("window", {})["open_on_start"] = False
+    if args.no_ollama:
+        ollama = settings.raw.setdefault("ollama", {})
+        ollama["start"] = False
+        ollama["stop_on_exit"] = False
     if args.carry_out is not None or args.carry_in:
         return carry(settings, args)
-    if open_running_window(settings):
+    if not args.no_open_window and open_running_window(settings):
         return 0
     if args.window:
         print("Jarvis isn't running. Start him from the desktop icon or with: uv run jarvis --voice")

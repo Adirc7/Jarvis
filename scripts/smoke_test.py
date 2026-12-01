@@ -484,8 +484,9 @@ def check_voices(settings: Settings, play: bool, r: Report, tel: Telemetry) -> N
 
 
 # --------------------------------------------------------------------------
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Jarvis smoke test")
+    ap.add_argument("--no-env", action="store_true", help="do not read API keys from .env")
     ap.add_argument("--no-mic", action="store_true")
     ap.add_argument("--no-camera", action="store_true")
     ap.add_argument("--no-llm", action="store_true")
@@ -495,11 +496,11 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=10, help="seconds per camera test")
     ap.add_argument("--whisper-model", default=None, help="override [stt].model, e.g. large-v3-turbo")
     ap.add_argument("--show", action="store_true", help="show the camera with hand landmarks")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    settings = load_settings()
+    settings = load_settings(load_env=False) if args.no_env else load_settings()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     log_dir = settings.path("telemetry.dir", "logs")
     tel = Telemetry(log_dir / f"smoke-{stamp}.jsonl")

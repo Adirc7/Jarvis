@@ -253,6 +253,7 @@ notepad .env
 uv run jarvis --voice                           # talk to Jarvis (hold the push-to-talk key)
 uv run jarvis                                   # text chat
 uv run jarvis --window                          # bring up the window of the Jarvis already running
+uv run jarvis --voice --no-env --no-open-window --no-ollama --no-hotkey  # isolated local voice check
 uv run jarvis --carry-out                       # pack him up for a new PC (see Setup)
 uv run python scripts/smoke_test.py --show      # check mic, camera, GPU, models, voices
 uv run python scripts/voice_preview.py --play   # hear the candidate voices
