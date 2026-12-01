@@ -530,11 +530,13 @@ Not in scope: malware already on the PC, or someone else using the laptop.
 
 ### Skills
 
-A skill is a folder `skills/<name>/` with a `SKILL.md` (when to use it, how
-to behave, which tools it needs) and optional tier overrides, which can
-only make things stricter. The LLM sees each skill's one-line description
-and loads the full instructions when a request matches. The first skill is
-Study.
+A built-in skill is a folder
+`src/jarvis/skills/builtin/<name>/` with a `SKILL.md` (when to use it, how
+to behave, which existing tools it may use). The first safe slice does not
+allow executable skill code or tier overrides: a selected skill can only
+narrow the normal tool offer, and all remaining calls still pass through the
+same gate. The LLM receives the full reviewed instructions only when the
+trusted route and confidence select that skill. The first skill is Study.
 
 ### Reuse, don't rebuild
 

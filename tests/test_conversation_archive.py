@@ -82,6 +82,19 @@ def test_empty_recall_context_has_no_memory_references(tmp_path):
     assert refs == ()
 
 
+def test_retrieval_can_exclude_the_current_session_without_hiding_older_work(tmp_path):
+    archive = ConversationArchive(tmp_path / "archive.sqlite3")
+    archive.add("Current session optics", "current", when=NOW, session="current")
+    archive.add("Older optics project", "older", when=datetime(2026, 9, 1), session="older")
+
+    found = archive.search("optics", now=NOW, exclude_session="current")
+    context, refs = archive.prompt_context("optics", now=NOW, exclude_session="current")
+
+    assert [row["session"] for row in found] == ["older"]
+    assert "Older optics project" in context and "Current session optics" not in context
+    assert len(refs) == 1
+
+
 def test_recall_is_a_dated_record_view_and_does_not_return_unrelated_topics(tmp_path):
     archive = ConversationArchive(tmp_path / "archive.sqlite3")
     archive.add("My capstone project uses a solar gateway", "We chose LoRa sensors.", when=NOW)

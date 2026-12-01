@@ -191,7 +191,8 @@ class ConversationArchive:
                                    (max(0, min(256, int(limit))),)))
         return [row["question"] for row in reversed(rows)]
 
-    def search(self, question: str, *, limit: int = 4, now: datetime | None = None) -> list[dict]:
+    def search(self, question: str, *, limit: int = 4, now: datetime | None = None,
+               exclude_session: str = "") -> list[dict]:
         limit = max(0, min(20, int(limit)))
         if not limit:
             return []
@@ -203,6 +204,9 @@ class ConversationArchive:
         if period:
             clauses += ["time>=?", "time<?"]
             params.extend(period)
+        if exclude_session:
+            clauses.append("session<>?")
+            params.append(exclude_session)
         if words and not recall:
             clauses.append("(" + " OR ".join("lower(question || ' ' || reply) LIKE ?" for _ in words) + ")")
             params.extend(f"%{w}%" for w in words)
@@ -217,10 +221,10 @@ class ConversationArchive:
         return rows[:limit]
 
     def prompt_context(self, question: str, *, budget: int = 4000,
-                       now: datetime | None = None) -> tuple[str, tuple[MemoryRef, ...]]:
+                       now: datetime | None = None, exclude_session: str = "") -> tuple[str, tuple[MemoryRef, ...]]:
         """Return bounded prompt text plus metadata-only references actually used."""
         budget = max(0, int(budget))
-        hits = self.search(question, now=now)
+        hits = self.search(question, now=now, exclude_session=exclude_session)
         words = set(sorted(_words(question), key=lambda word: (-len(word), word))[:24])
         recall = personal_recall(question)
         if not hits and not recall:
@@ -249,8 +253,9 @@ class ConversationArchive:
             references.append(MemoryRef(str(row["id"]), str(row["time"])[:10], _relevance(words, row)))
         return "\n".join(lines), tuple(references)
 
-    def prompt_block(self, question: str, *, budget: int = 4000, now: datetime | None = None) -> str:
-        return self.prompt_context(question, budget=budget, now=now)[0]
+    def prompt_block(self, question: str, *, budget: int = 4000, now: datetime | None = None,
+                     exclude_session: str = "") -> str:
+        return self.prompt_context(question, budget=budget, now=now, exclude_session=exclude_session)[0]
 
     def recall(self, question: str, *, language: str = "en", now: datetime | None = None) -> str:
         """An extractive dated record view, usable even without an answering model."""

@@ -358,8 +358,16 @@ query -> Tavily Search -> validate/cap five public results -> store locally
 
 ## 10. Skills
 
-Each skill is `skills/<name>/SKILL.md` (when to use it, how to behave, which
-tools) plus its tools, all through the gate (D24).
+Built-in skills ship at `src/jarvis/skills/builtin/<name>/SKILL.md` so the
+reviewed instruction file is included in installed wheels. Each file is
+declarative TOML metadata plus Markdown (when to use it, how to behave and
+which existing tools it may use); the loader never imports or executes skill
+code. The catalog rejects unknown routes, intents and tools, path links and
+malformed or oversized files. Selection uses the existing trusted route and
+confidence, and an active skill can only intersect (narrow) the tools already
+offered for that turn. It cannot add a tool, change a risk tier, bypass the
+gate, or restore tools suppressed because archived conversation data is
+present (D24).
 
 | Skill | What it does | Tools that keep it honest |
 |---|---|---|

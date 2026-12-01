@@ -68,6 +68,10 @@ Measurements: [docs/RESULTS.md](docs/RESULTS.md).
   Whisper; a hedged hint to the LLM only when it's sure; `/mood <label>` to
   correct it (features only, never audio).
 - **Natural timing**: a short "mm, one moment" only when a reply is slow.
+- **Trusted Study skill**: a packaged, declarative `SKILL.md` adds reviewed
+  tutoring guidance on maths and teaching turns. A skill can only remove
+  tools from the normal offer; every remaining action still uses the same
+  registry, safety gate and confirmation rules.
 - **Three languages**: English, Sinhala, Tamil. "Switch to Tamil",
   "සිංහලෙන් කතා කරන්න", or `/lang si`. Each language has its own speech
   model and voice.

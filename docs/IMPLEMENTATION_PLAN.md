@@ -180,7 +180,8 @@ language for pipelines A, B and C.
 **Goal:** a tutor for physics and maths that gives hints first and checks
 every maths result.
 
-**Build:** `skills/study/SKILL.md` (tutor rules); `config/courses.toml`
+**Build:** `src/jarvis/skills/builtin/study/SKILL.md` (packaged tutor rules);
+`config/courses.toml`
 (your subjects this semester); a `check_maths` tool using SymPy
 (derivatives, integrals, series, exact ODE solutions) and a units check;
 Study uses gpt-oss-120b with higher `reasoning_effort` for hard problems.

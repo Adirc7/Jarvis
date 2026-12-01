@@ -268,6 +268,14 @@ world_weather_minutes = 60
 # solution; the code shows on the board and runs only after you click.
 matlab = true
 
+[skills]
+# Packaged, reviewed SKILL.md files can add teaching guidance and can only
+# narrow the tools already offered for a request. They never bypass the gate.
+enabled = true
+# A trained intent decision below this confidence does not select a skill.
+# Keyword-only routes have no classifier confidence and use unambiguous routes.
+min_confidence = 0.6
+
 [matlab]
 # "auto": MATLAB if it's installed (C: or D:, newest release), else GNU Octave
 # (free, runs most MATLAB code); or "matlab" / "octave". path: the program file,
