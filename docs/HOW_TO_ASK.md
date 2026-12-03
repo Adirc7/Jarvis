@@ -46,7 +46,7 @@ Name the environment and the action. For example:
 >
 > In Octave, calculate the mean and standard deviation of these values and show the results.
 
-Jarvis writes the code and shows it in his window. Read it and click **Run** to approve it, or say **“yes”** while the confirmation box is waiting for an answer. The output and figures then appear on the board. Saying only **“visualise this”** does not request a MATLAB/Octave run; name MATLAB or Octave and say **run**, **solve**, **calculate**, or **plot**.
+Jarvis writes the code and shows it in his window. Read it and click **Yes, do it** in the confirmation box to approve it. Voice and typing can only cancel (**“no”**, **“epa”**); saying **“yes”** keeps the box waiting for your click. The output and figures then appear on the board. Saying only **“visualise this”** does not request a MATLAB/Octave run; name MATLAB or Octave and say **run**, **solve**, **calculate**, or **plot**.
 
 ## Formulas and graphs on the board
 
