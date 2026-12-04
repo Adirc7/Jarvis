@@ -59,11 +59,17 @@ BLOCKED_NAMES = frozenset({"load", "save", "savez", "savez_compressed", "savetxt
                            "preview", "dump"})
 TIMEOUT_S = 30.0
 OUTPUT_CAP = 20_000
+# One thread for numpy's maths library. OpenBLAS sets aside memory for every CPU thread when it
+# loads; on 4 Dec, with Jarvis running and C: full, that failed ("Memory allocation still failed
+# after 10 retries") before the code even started. A small calculation or plot needs one thread.
+RUN_ENV = {"MPLBACKEND": "Agg", "PYTHONIOENCODING": "utf-8",
+           "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 RUN_NAME = re.compile(r"py-\d{8}-\d{6}(?:-\d{1,3})?")
 FIGURE_NAME = re.compile(r"figure[1-8]\.png")
 
 # Jarvis's own wrapper: it runs the checked code, then saves every open figure (at most 8).
-WRAPPER = '''import sys, traceback
+WRAPPER = '''import sys, traceback, warnings
+warnings.filterwarnings("ignore", message=".*non-interactive.*cannot be shown")   # plt.show(): Jarvis saves it
 with open("jarvis_code.py", encoding="utf-8") as f:
     source = f.read()
 status = 0
@@ -208,7 +214,7 @@ class PythonTools:
                                  else {"start_new_session": True})
         start = time.perf_counter()
         proc = subprocess.Popen([self.python, "-I", "-X", "utf8", "jarvis_run.py"], cwd=str(run),
-                                env=safe_env(extra={"MPLBACKEND": "Agg", "PYTHONIOENCODING": "utf-8"}),
+                                env=safe_env(extra=RUN_ENV),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding="utf-8", errors="replace", **flags)
         out: list[str] = []

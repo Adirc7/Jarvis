@@ -107,6 +107,7 @@ def test_a_plot_makes_a_figure_on_the_board(py):
                      "plt.plot(x, np.sin(x))\nplt.title('sine')\nplt.show()", "a sine wave")
     data = out.result.data
     assert out.acted and data["figures"] == ["figure1.png"], data
+    assert "Warnings" not in data["for_model"]                       # plt.show()'s "non-interactive" note
     image = boards[-1]["steps"][-1]
     assert image == {"text": "Figure 1", "image": f"/figure/{data['run']}/figure1.png"}
     path = tools.figure(data["run"], "figure1.png")
@@ -133,6 +134,13 @@ def test_a_flood_of_output_is_capped(py):
     out = run(tools, "for i in range(20000):\n    print('line', i)")
     shown = next(s["code"] for s in boards[-1]["steps"] if s["text"] == "Output")
     assert out.acted and len(shown) <= runner.OUTPUT_CAP + 40 and shown.endswith("[... more output not kept]")
+
+
+def test_numpy_gets_one_thread(py, monkeypatch):
+    monkeypatch.setattr(runner, "refusals", lambda code: [])        # let this one test look at os.environ
+    tools, _, _ = py()
+    out = run(tools, "import os\nprint(os.environ.get('OPENBLAS_NUM_THREADS'), os.environ.get('OMP_NUM_THREADS'))")
+    assert "Printed output:\n1 1" in out.result.data["for_model"]
 
 
 def test_the_code_sees_no_api_keys(py, monkeypatch):
