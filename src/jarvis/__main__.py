@@ -20,6 +20,7 @@ import sys
 
 from .app import App
 from .config import load_settings
+from .gpu import open_gpu_energy
 from .telemetry import Telemetry
 
 
@@ -133,17 +134,26 @@ def main(argv: list[str] | None = None) -> int:
         print("Jarvis isn't running. Start him from the desktop icon or with: uv run jarvis --voice")
         return 1
     telemetry = Telemetry.for_session(settings.path("telemetry.dir", "logs"))
+    energy = None
+    if settings.get("telemetry.gpu_energy", True):
+        energy, why = open_gpu_energy(max_watts=settings.get("telemetry.gpu_max_watts", 150.0))
+        telemetry.energy = energy
+        telemetry.log("gpu_energy", available=energy is not None, **({"why": why} if why else {}))
     voice = args.voice
     app = None
-    if voice:
-        try:
-            app = build_voice_app(settings, telemetry)
-        except Exception as exc:   # missing voice libraries, no audio device, ...
-            print(f"[voice] could not start ({type(exc).__name__}: {exc}). Continuing in text mode; "
-                  "run scripts/smoke_test.py to see what's missing.")
-            voice = False
-    app = app or App(settings, telemetry)
-    asyncio.run(app.run(enable_hotkey=not args.no_hotkey, voice=voice))
+    try:
+        if voice:
+            try:
+                app = build_voice_app(settings, telemetry)
+            except Exception as exc:   # missing voice libraries, no audio device, ...
+                print(f"[voice] could not start ({type(exc).__name__}: {exc}). Continuing in text mode; "
+                      "run scripts/smoke_test.py to see what's missing.")
+                voice = False
+        app = app or App(settings, telemetry)
+        asyncio.run(app.run(enable_hotkey=not args.no_hotkey, voice=voice))
+    finally:
+        if energy is not None:
+            energy.close()
     return 0
 
 

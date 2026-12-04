@@ -2,8 +2,9 @@
 
     just do it   open_app (any program in the Start menu, e.g. MATLAB or RStudio; never a
                  shell, a system tool or a file path), change_volume, take_screenshot,
-                 set_timer, lock_pc, cancel_shutdown, undo_last_action
-    do and log   create_note (undo moves it to Jarvis's recycle folder)
+                 set_timer, list_reminders, lock_pc, cancel_shutdown, undo_last_action
+    do and log   create_note (undo moves it to Jarvis's recycle folder), set_reminder and
+                 cancel_reminder (kept in state/reminders.json: proactive/reminders.py)
     ask first    delete_file (moves a file from Jarvis's folder to the recycle
                  folder, never deletes), sleep_pc, sign_out, restart_pc, shutdown_pc
                  (in 30 seconds, so "cancel the shutdown" still stops it): Jarvis
@@ -25,10 +26,11 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from ..proactive.reminders import BadTime, Reminder, Reminders, resolve_due, when_words
 from .gate import ActionLog, Confirm, Gate
 from .registry import Args, Registry, Result, Tier, Tool
 
@@ -177,7 +179,8 @@ class DesktopTools:
                  now: Callable[[], datetime] = datetime.now,
                  start_apps: Callable[[], list[tuple[str, str]]] = start_apps_on_windows,
                  launch: Callable[[str], None] = launch_start_app,
-                 power: Callable[[str], None] = power_on_windows):
+                 power: Callable[[str], None] = power_on_windows,
+                 reminders: Reminders | None = None):
         self.home = Path(jarvis_folder).expanduser()
         self.notes, self.shots, self.recycle = self.home / "notes", self.home / "screenshots", self.home / "recycle"
         self.start, self.running, self.press_volume, self.read_volume = start, running, press_volume, read_volume
@@ -189,6 +192,7 @@ class DesktopTools:
         self.timers: dict[int, tuple[str, Any, datetime]] = {}
         self._next_timer = 1
         self.on_timer: Callable[[str], None] = lambda label: None     # the app says it out loud
+        self.reminders = reminders                # None: no reminder tools ([reminders] enabled = false)
         self.registry = Registry(self._tools())
         self.gate = Gate(self.registry, [self.home, *(extra_folders or [])], log, confirm, stopped)
 
@@ -330,6 +334,101 @@ class DesktopTools:
         entry[1].cancel()
         return Result(True, "Timer cancelled.", data={"say": ("timer_cancelled", {})})
 
+    # ---- reminders (they outlive a restart: proactive/reminders.py) -------------------------
+    def _reminder_say(self, reminder: Reminder) -> tuple[str, dict]:
+        """The phrase key and values for 'I'll remind you ...' (the day said the way it's spoken)."""
+        now = self.now()
+        values = {"text": reminder.text, "clock": f"{reminder.due:%H:%M}", "date": f"{reminder.due:%d %b}"}
+        if reminder.due.date() == now.date():
+            return "reminder_set_today", values
+        if reminder.due.date() == (now + timedelta(days=1)).date():
+            return "reminder_set_tomorrow", values
+        return "reminder_set", values
+
+    def _set_reminder(self, args: Args) -> Result:
+        assert self.reminders is not None
+        try:
+            due = resolve_due(self.now(), at=args.get("at"), day=args.get("day"), in_minutes=args.get("in_minutes"))
+        except BadTime as exc:
+            return Result(False, f"I couldn't set that reminder: {exc}.", data={"say": (exc.key, {})})
+        reminder = self.reminders.add(str(args["text"]), due)
+        return Result(True, f"I'll remind you {when_words(reminder.due, self.now())}: {reminder.text}.",
+                      undo_data=reminder.id, data={"say": self._reminder_say(reminder)})
+
+    def _reminder_kept(self, args: Args, result: Result) -> bool:
+        assert self.reminders is not None
+        return self.reminders.get(result.undo_data) is not None
+
+    def _unset_reminder(self, args: Args, result: Result) -> Result:
+        assert self.reminders is not None
+        if self.reminders.remove(result.undo_data) is None:
+            return Result(False, "That reminder has already gone off.", data={"say": ("reminder_gone", {})})
+        return Result(True, "Reminder removed.", data={"say": ("reminder_removed", {})})
+
+    def _reminder_lines(self, reminders: list[Reminder]) -> str:
+        now = self.now()
+        return "; ".join(f"{r.id}. {r.text}, {when_words(r.due, now)}" for r in reminders)
+
+    def _list_reminders(self, args: Args) -> Result:
+        assert self.reminders is not None
+        pending = self.reminders.pending()
+        if not pending:
+            return Result(True, "You have no reminders set.", data={"say": ("reminders_none", {})})
+        items = self._reminder_lines(pending)
+        return Result(True, f"Your reminders: {items}.",
+                      data={"reminders": [r.to_json() for r in pending],
+                            "say": ("reminders_list", {"n": len(pending), "items": items})})
+
+    def _cancel_reminder(self, args: Args) -> Result:
+        assert self.reminders is not None
+        found = self.reminders.find(str(args["which"]))
+        if not found:
+            return Result(False, "I couldn't find that reminder.", data={"say": ("reminder_not_found", {})})
+        if len(found) > 1:
+            items = self._reminder_lines(found)
+            return Result(False, f"More than one reminder fits; say its number: {items}.",
+                          data={"say": ("reminder_which", {"items": items})})
+        reminder = self.reminders.remove(found[0].id)
+        if reminder is None:                       # it went off in between
+            return Result(False, "That reminder has already gone off.", data={"say": ("reminder_gone", {})})
+        return Result(True, f"Cancelled the reminder: {reminder.text}.", undo_data=reminder,
+                      data={"id": reminder.id, "say": ("reminder_cancelled", {"text": reminder.text})})
+
+    def _reminder_gone(self, args: Args, result: Result) -> bool:
+        assert self.reminders is not None
+        return self.reminders.get(result.data["id"]) is None
+
+    def _restore_reminder(self, args: Args, result: Result) -> Result:
+        assert self.reminders is not None
+        reminder: Reminder = result.undo_data
+        if reminder.due <= self.now():
+            return Result(False, "Its time has passed, so I didn't put it back.", data={"say": ("reminder_past", {})})
+        self.reminders.put_back(reminder)
+        return Result(True, f"Put the reminder back: {reminder.text}.",
+                      data={"say": ("reminder_restored", {"text": reminder.text})})
+
+    def _reminder_tools(self, obj: Callable[[dict, list[str]], dict]) -> list[Tool]:
+        if self.reminders is None:
+            return []
+        return [
+            Tool("set_reminder", "Remind the user of something at a time, even after Jarvis or the PC restarts "
+                 "(for 'in N minutes' with nothing to remember, use set_timer). Give `at` as 24-hour HH:MM and "
+                 "`day` the way the user said it (today, tomorrow, friday, 20 December); don't work out the "
+                 "date yourself. Or give in_minutes instead of at.",
+                 obj({"text": {"type": "string", "minLength": 1, "maxLength": 200},
+                      "at": {"type": "string", "pattern": r"([01]?\d|2[0-3]):[0-5]\d"},
+                      "day": {"type": "string", "maxLength": 30},
+                      "in_minutes": {"type": "number", "minimum": 1, "maximum": 527040}}, ["text"]),
+                 Tier.DO_AND_LOG, self._set_reminder, verify=self._reminder_kept, undo=self._unset_reminder,
+                 describe=lambda a: f"Set a reminder: \"{str(a['text'])[:80]}\""),
+            Tool("list_reminders", "Say which reminders are set, with their numbers.", obj({}, []), Tier.JUST_DO,
+                 self._list_reminders, verify=lambda a, r: True),
+            Tool("cancel_reminder", "Cancel one reminder, by its number or by words from it (e.g. 'Amma').",
+                 obj({"which": {"type": "string", "minLength": 1, "maxLength": 80}}, ["which"]), Tier.DO_AND_LOG,
+                 self._cancel_reminder, verify=self._reminder_gone, undo=self._restore_reminder,
+                 describe=lambda a: f"Cancel the reminder \"{str(a['which'])[:80]}\""),
+        ]
+
     # ---- create_note -------------------------------------------------------------------
     def _create_note(self, args: Args) -> Result:
         self.notes.mkdir(parents=True, exist_ok=True)
@@ -433,6 +532,7 @@ class DesktopTools:
                  obj({"minutes": {"type": "number", "minimum": 0.5, "maximum": 600},
                       "label": {"type": "string", "maxLength": 60}}, ["minutes"]),
                  Tier.JUST_DO, self._set_timer, verify=self._timer_running, undo=self._cancel_timer),
+            *self._reminder_tools(obj),
             Tool("create_note", "Write a short text note into Jarvis's notes folder.",
                  obj({"text": {"type": "string", "minLength": 1, "maxLength": 4000},
                       "title": {"type": "string", "maxLength": 60}}, ["text"]),

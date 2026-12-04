@@ -29,6 +29,20 @@ PHRASES: dict[str, dict[str, str]] = {
         "timer_label": "විනාඩි {minutes}කට ටයිමර් එක දැම්මා: {label}.",
         "timer_finished": "ඒ ටයිමර් එක දැනටමත් ඉවරයි.",
         "timer_cancelled": "ටයිමර් එක නැවැත්තුවා.",
+        "reminder_set_today": "අද {clock}ට මතක් කරන්නම්: {text}.",
+        "reminder_set_tomorrow": "හෙට {clock}ට මතක් කරන්නම්: {text}.",
+        "reminder_set": "{date} {clock}ට මතක් කරන්නම්: {text}.",
+        "reminder_bad_time": "වෙලාව හරියට තේරුණේ නෑ. හවස පහයි තිහට වගේ කියන්න.",
+        "reminder_past": "ඒ වෙලාව දැනටමත් පහු වෙලා.",
+        "reminder_too_far": "ඒක අවුරුද්දකට වඩා ඈතයි.",
+        "reminder_gone": "ඒ මතක් කිරීම දැනටමත් වෙලා ඉවරයි.",
+        "reminder_removed": "ඒ මතක් කිරීම අයින් කළා.",
+        "reminders_none": "මතක් කරන්න කිසි දෙයක් දාලා නෑ.",
+        "reminders_list": "මතක් කිරීම් {n}ක් තියෙනවා: {items}.",
+        "reminder_not_found": "ඒ මතක් කිරීම හොයාගන්න බැරි වුණා.",
+        "reminder_which": "මතක් කිරීම් කීපයක් ගැළපෙනවා. අංකය කියන්න: {items}.",
+        "reminder_cancelled": "මතක් කිරීම අයින් කළා: {text}.",
+        "reminder_restored": "මතක් කිරීම ආයේ දැම්මා: {text}.",
         "note_saved": "නෝට් එක සේව් කළා: {title}.",
         "note_gone": "ඒ නෝට් එක දැන් එතන නෑ.",
         "note_removed": "නෝට් එක අයින් කළා. ජාවිස්ගේ රීසයිකල් ෆෝල්ඩර් එකේ තියෙනවා.",
@@ -40,6 +54,7 @@ PHRASES: dict[str, dict[str, str]] = {
         "nothing_to_undo": "ආපහු හරවන්න දෙයක් නෑ.",
         "refused": "සමාවෙන්න, ඒක කරන්න මට බෑ.",
         "cancelled": "හරි, මම ඒක කළේ නෑ.",
+        "at_the_laptop": "ඒකට ලැප්ටොප් එකේ ක්ලික් කරන්න ඕනේ, ඒ නිසා මම ඒක කළේ නෑ. ලැප්ටොප් එක ළඟදී ආයේ කියන්න.",
         "stopped": "නැවැත්තුවා.",
         "failed": "සමාවෙන්න, ඒක හරි ගියේ නෑ.",
         "unconfirmed": "මම උත්සාහ කළා, ඒත් ඒක වුණාද කියලා බලාගන්න බැරි වුණා.",
@@ -50,6 +65,8 @@ PHRASES: dict[str, dict[str, str]] = {
         "board_shown": "බෝඩ් එකේ දැම්මා.",
         "matlab_ran": "කෝඩ් එක රන් කළා, ප්‍රතිඵල බෝඩ් එකේ තියෙනවා.",
         "matlab_failed": "කෝඩ් එක හරියට රන් වුණේ නෑ, එරර් එක බෝඩ් එකේ තියෙනවා.",
+        "mcp_done": "{server} එකෙන් ඒක කළා.",
+        "mcp_failed": "{server} එකට ඒක කරන්න බැරි වුණා.",
         "map_focus": "සිතියමේ {place} පෙන්නනවා.",
         "map_zoom_in": "ළං කළා.",
         "map_zoom_out": "ඈත් කළා.",
@@ -80,6 +97,20 @@ PHRASES: dict[str, dict[str, str]] = {
         "timer_label": "{minutes} நிமிடத்துக்கு டைமர் வைத்தேன்: {label}.",
         "timer_finished": "அந்த டைமர் ஏற்கனவே முடிந்துவிட்டது.",
         "timer_cancelled": "டைமரை ரத்து செய்தேன்.",
+        "reminder_set_today": "இன்று {clock} மணிக்கு நினைவூட்டுகிறேன்: {text}.",
+        "reminder_set_tomorrow": "நாளை {clock} மணிக்கு நினைவூட்டுகிறேன்: {text}.",
+        "reminder_set": "{date} அன்று {clock} மணிக்கு நினைவூட்டுகிறேன்: {text}.",
+        "reminder_bad_time": "நேரம் சரியாகப் புரியவில்லை. 17:30 என்பது போலச் சொல்லுங்கள்.",
+        "reminder_past": "அந்த நேரம் ஏற்கனவே கடந்துவிட்டது.",
+        "reminder_too_far": "அது ஒரு வருடத்துக்கும் மேல் தொலைவில் உள்ளது.",
+        "reminder_gone": "அந்த நினைவூட்டல் ஏற்கனவே முடிந்துவிட்டது.",
+        "reminder_removed": "அந்த நினைவூட்டலை நீக்கினேன்.",
+        "reminders_none": "எந்த நினைவூட்டலும் வைக்கப்படவில்லை.",
+        "reminders_list": "{n} நினைவூட்டல்கள் உள்ளன: {items}.",
+        "reminder_not_found": "அந்த நினைவூட்டல் கிடைக்கவில்லை.",
+        "reminder_which": "ஒன்றுக்கு மேற்பட்ட நினைவூட்டல்கள் பொருந்துகின்றன. எண்ணைச் சொல்லுங்கள்: {items}.",
+        "reminder_cancelled": "நினைவூட்டலை ரத்து செய்தேன்: {text}.",
+        "reminder_restored": "நினைவூட்டலை மீண்டும் வைத்தேன்: {text}.",
         "note_saved": "குறிப்பைச் சேமித்தேன்: {title}.",
         "note_gone": "அந்தக் குறிப்பு இப்போது இல்லை.",
         "note_removed": "குறிப்பை நீக்கினேன். அது ஜார்விஸின் மறுசுழற்சி கோப்புறையில் உள்ளது.",
@@ -91,6 +122,7 @@ PHRASES: dict[str, dict[str, str]] = {
         "nothing_to_undo": "மாற்றியமைக்க எதுவும் இல்லை.",
         "refused": "மன்னிக்கவும், அதை என்னால் செய்ய முடியாது.",
         "cancelled": "சரி, நான் அதைச் செய்யவில்லை.",
+        "at_the_laptop": "அதற்கு லேப்டாப்பில் ஒரு கிளிக் தேவை, அதனால் நான் அதைச் செய்யவில்லை. லேப்டாப் அருகில் மீண்டும் கேளுங்கள்.",
         "stopped": "நிறுத்தினேன்.",
         "failed": "மன்னிக்கவும், அது வேலை செய்யவில்லை.",
         "unconfirmed": "முயற்சித்தேன், ஆனால் அது நடந்ததா என்று உறுதிப்படுத்த முடியவில்லை.",
@@ -101,6 +133,8 @@ PHRASES: dict[str, dict[str, str]] = {
         "board_shown": "பலகையில் காட்டினேன்.",
         "matlab_ran": "குறியீட்டை இயக்கினேன், முடிவுகள் பலகையில் உள்ளன.",
         "matlab_failed": "குறியீடு சரியாக இயங்கவில்லை, பிழை பலகையில் உள்ளது.",
+        "mcp_done": "{server} மூலம் அதைச் செய்தேன்.",
+        "mcp_failed": "{server} ஆல் அதைச் செய்ய முடியவில்லை.",
         "map_focus": "வரைபடத்தில் {place} காட்டுகிறேன்.",
         "map_zoom_in": "பெரிதாக்கினேன்.",
         "map_zoom_out": "சிறிதாக்கினேன்.",
@@ -145,7 +179,9 @@ def words_for(outcome: Any, lang: str) -> str:
     elif outcome.status == "unconfirmed":
         key, values = "unconfirmed", {}
     elif outcome.status == "cancelled":
-        key, values = ("stopped" if outcome.text == "Stopped." else "cancelled"), {}
+        key = ("at_the_laptop" if "remote" in outcome.reasons
+               else "stopped" if outcome.text == "Stopped." else "cancelled")
+        values = {}
     elif outcome.status == "refused":
         key, values = ("nothing_to_undo" if "nothing to undo" in outcome.reasons else "refused"), {}
     else:

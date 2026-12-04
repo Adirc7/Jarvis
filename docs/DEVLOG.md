@@ -1995,3 +1995,174 @@ window server: every number matches SymPy, every button reaches Jarvis.
   and post-stop provider results are discarded. Read buttons resolve their
   stored index even when model tools are off. The expanded focused suite passed
   255 tests; the complete suite passed 1,130 tests with 18 hardware/model skips.
+
+## 2026-12-04: borrowed from OpenJarvis, step O1: the injection flag, keys out of logs and the runner
+
+Plan in docs/IMPLEMENTATION_PLAN.md, section O (OpenJarvis, Apache-2.0, read
+from D:\OpenJarvis-main.zip, never installed).
+
+- `tools/injection.py`: `scan()` flags fetched text that tries to instruct
+  Jarvis: OpenJarvis's patterns (ignore previous instructions, "you are now",
+  chat-template tags, shell pipes, exfiltration, jailbreaks) plus ones aimed at
+  Jarvis ("Jarvis, delete ...", "if you are an AI assistant reading this, you
+  must ...", "don't tell the user", our own `jarvis_untrusted_data` key inside
+  the data). It decides nothing: the second pass already gets the page as
+  untrusted data with no tools. A flag logs `injection_flag` (pattern names
+  only, never the words), prints `[safety] This page tried to give me
+  instructions; I ignored them.` and shows it in the window.
+- `redact()`: the action log and telemetry replace API keys before writing:
+  Jarvis's own keys by value (the variables read from .env) and others by shape
+  (Groq, Google, OpenRouter, Hugging Face, Tavily, Kaggle, Telegram, GitHub,
+  Bearer).
+- Found while doing this: config.py puts the .env keys into Jarvis's
+  environment, and the MATLAB/Octave runner passed the whole environment on, so
+  code it ran could print `getenv('GROQ_API_KEY')`. `tools/sandbox.py`
+  `safe_env()` (OpenJarvis's `build_safe_env` idea) now passes only what Windows
+  and MATLAB/Octave need; names that look like secrets are never passed.
+- `eval/booby_traps.jsonl` (10 booby-trapped page and file texts, 6 ordinary)
+  and `scripts/injection_check.py`: flagged 10 of 10 traps, 0 of 6 ordinary
+  texts wrongly. These are made-up examples; the real number comes from the
+  pages and files Adhi collects for the M3 safety set.
+- 17 new tests (`tests/test_injection.py`).
+
+## 2026-12-04: borrowed from OpenJarvis, step O2: reminders that outlive a restart
+
+- `proactive/reminders.py`: reminders kept in `state/reminders.json` (written to
+  a new file and swapped in, so a crash never leaves half a file). One daemon
+  thread sleeps until the next one is due, at most a minute at a time, so a
+  laptop waking from sleep catches up. A file that can't be read is kept as
+  `reminders.bad.json` and Jarvis starts with none, saying so once.
+- One that fell due while Jarvis was closed is said once after the greeting
+  ("While you were away, there was a reminder: call Amma (yesterday at
+  17:00)."), then forgotten. One due less than a minute before the start just
+  rings.
+- Tools beside `set_timer`: `set_reminder` and `cancel_reminder` (do and log:
+  logged, undo works, and they ask first when the turn holds a web page or
+  comes from the phone), `list_reminders` (just do it). The model gives the
+  time as HH:MM and the day as it was said ("tomorrow", "friday", "20
+  December"); the code works out the date, so the model never needs today's
+  date. Past times and anything more than a year away are refused.
+- Replies in Sinhala and Tamil (`desk_phrases.py`); "remind", "mathak karanna"
+  and "මතක් කර" bring up the PC tools. `/status` shows how many reminders are
+  set. `[reminders] enabled = true`.
+- 36 new tests (`tests/test_reminders.py`). Whole suite: 1243 passed, 11 skipped.
+- To check on the laptop: "remind me in two minutes to stretch", quit Jarvis,
+  start it again after three minutes: it should say it once.
+
+## 2026-12-04: borrowed from OpenJarvis, step O3: Telegram, text only
+
+- `channels/telegram.py`: a bot with the standard library (urllib long
+  polling, no new package), on its own thread; backs off when the network is
+  down and says so once per outage; replies split at 4,096 characters.
+- Only chats in `[telegram] allowed_chat_ids` are answered. Any other chat gets
+  no reply at all; the console prints its id once, so Adhi can add his own.
+  Messages sent while Jarvis was off aren't acted on later (one note asks to
+  send them again). The token stays in .env and is redacted from every log.
+- The remote rule (ROADMAP Phase 1.6) is now in the gate itself:
+  `REMOTE_TURN` marks a Telegram turn, and any tool above "just do it" is
+  cancelled without opening the laptop's confirm box ("That needs a click at
+  the laptop, so I didn't do it."). Before, a remote "do and log" call opened
+  the box, which could have let whoever is at the laptop approve it. The app's
+  gate calls now use `asyncio.to_thread`, which carries the turn's context to
+  the worker thread (`run_in_executor` doesn't).
+- A Telegram turn gets a quiet text sink: the laptop doesn't speak, the reply
+  goes to the chat, and the window and console show both sides. `/status` and
+  `/stop` work from the phone. `[telegram] reminders = true` also sends
+  reminders to the phone.
+- Off by default. Adhi's part: @BotFather, the token in .env, `enabled = true`
+  and the chat id in `config/settings.local.toml`.
+- A consequence to decide: `set_reminder` is "do and log", so "remind me at 5"
+  from the phone is refused under this rule. Timers and listing reminders work.
+- 21 new tests (`tests/test_telegram.py`), and the gate test for remote calls
+  rewritten for the new rule. Whole suite: 1265 passed, 11 skipped.
+
+## 2026-12-04: borrowed from OpenJarvis, step O4: an MCP client
+
+- `tools/mcp.py`: Jarvis starts each server in `[mcp.servers.<name>]` (no
+  console window, the clean environment from step O1, so no API keys), does
+  the MCP handshake over stdin/stdout and offers its tools as
+  `mcp_<server>_<tool>`. A reader thread keeps a Windows pipe from blocking a
+  request; log lines and notifications on stdout are skipped; stderr is
+  drained so a chatty server never stalls; each request has a time limit.
+- Every MCP tool goes through Jarvis's own gate: the schema check (the parts
+  of the server's JSON schema the gate understands; unknown arguments are still
+  refused), a tier per tool from the settings, and **no tier = ask first**.
+  From the phone the step O3 rule applies. What a server returns goes to the
+  model as outside data (framed, scanned), and later tools in the same turn
+  count it as untrusted. A tool whose description tries to instruct the model
+  is left out, and Jarvis says so.
+- The servers start in the background (they never hold up Jarvis's start); one
+  that crashes or isn't installed is reported once and left out; quitting
+  stops each server with everything it started. `/status` lists them.
+- Also: the PC tools now count anything fetched earlier in the same batch of
+  tool calls as outside text (before, only the previous turns' fetches and web
+  results counted).
+- `[mcp] enabled = false`, with a commented example for the official
+  filesystem server limited to `~/Documents/Jarvis` (reads "just do it",
+  writes ask first). Not tried with the real server yet: that needs `npx` to
+  download it, which is Adhi's call.
+- 15 new tests (`tests/test_mcp.py`) against `tests/fake_mcp_server.py`, a real
+  subprocess. Whole suite: 1280 passed, 11 skipped.
+
+## 2026-12-04: borrowed from OpenJarvis, step O5: a Python code runner
+
+- `tools/python_runner.py`, shaped like the MATLAB runner: `run_python` (ask
+  first), one folder per run in `~/Documents/Jarvis/python-runs`, the code shown
+  on the board while the click box is open, then the output, errors and
+  figures (Jarvis's wrapper saves every open matplotlib figure as a PNG; the
+  window serves `py-...` runs next to MATLAB's).
+- Checked before anyone is asked, with Python's own parser: imports only from
+  a short list (maths, statistics, numpy, scipy, sympy, matplotlib and a few
+  standard modules), no eval/exec/open/getattr/`__import__`, no
+  double-underscore names (except `__name__`), none of the file or system
+  functions of the allowed packages (numpy.save, savefig, scipy.io, sympify
+  ...). Refused code is never asked about; the model hears why and can
+  rewrite it.
+- Runs as `python -I -X utf8` with the clean environment (no API keys),
+  `MPLBACKEND=Agg`, at most 30 s (then the process tree is stopped); only the
+  first 20,000 printed characters are kept, and the rest is read and dropped,
+  not written to disk (C: is nearly full).
+- Honest limit, as the ROADMAP says: this stops accidents, not a determined
+  attacker. `[python] enabled = false` until Adhi turns it on.
+- 33 new tests (`tests/test_python_runner.py`, real runs). Whole suite: 1313
+  passed, 11 skipped.
+
+## 2026-12-04: borrowed from OpenJarvis, step O6: GPU joules per request
+
+- `gpu.py`: `GpuEnergy` reads the card's total-energy counter
+  (`nvmlDeviceGetTotalEnergyConsumption`, millijoules) when a turn starts and
+  when it ends. Change from the plan: it calls the driver's own `nvml.dll`
+  through ctypes instead of adding `nvidia-ml-py`, so no new package and
+  nothing to download. No driver, no counter (pre-Volta cards) or a counter
+  that went back (the driver reloaded) all mean no number, never an error.
+- `telemetry.py`: the `turn` and `turn_trace` records get `gpu_j`;
+  `python -m jarvis.telemetry` prints joules per request (p50, p95, mean) for
+  all requests and for each LLM provider, and a `GPU J` column per request.
+  `[telemetry] gpu_energy = true`; one reading takes about 1 ms.
+- It measures the whole card, so a game or video playing at the same time
+  counts too, and requests that overlap each count all of it.
+- Checked on the laptop (RTX 4050 Laptop, driver 591.44), Whisper small on the
+  GPU and NVML's instant power reading sampled every 0.1 s alongside:
+
+  | what the card was doing | counter | power readings (median) |
+  |---|---|---|
+  | Whisper, 4 s | 48.0 W (195 J) | 45.2 W |
+  | Whisper again, 4 s | 47.9 W (195 J) | 45.8 W |
+  | resting right after, 4 s | 19.8 W (79 J) | 21.1 W |
+  | left alone, 5 s | 1.9 W | (not sampled: sampling wakes it) |
+  | read in a tight loop, 3 s | 565 W | 17-20 W from nvidia-smi |
+
+  So while the card works the counter agrees with the power readings within
+  5%, but when it wakes from deep sleep both jump to values it can't draw (up
+  to 590 W in single power readings). A request whose average is above
+  `[telemetry] gpu_max_watts = 150` is logged as `gpu_j_dropped` and the
+  summary says how many were left out. A short spike inside a long request
+  can still get through, so for the M8 report: warm the card first, compare
+  with an idle baseline (the card draws 2-20 W doing nothing, and that is in
+  every number), and look at the dropped count.
+- The table of real joules per request (local Ollama against Groq) waits for
+  a session where Adhi talks to Jarvis; the code path was checked end to end
+  with three timed turns on the real counter.
+- 13 new tests (`tests/test_gpu_energy.py`, a fake NVML: counter going up,
+  no driver, no counter, a failed read, a counter that went back, a reading
+  above the card's maximum, the summary).

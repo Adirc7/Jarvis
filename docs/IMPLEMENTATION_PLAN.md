@@ -50,6 +50,7 @@ review**, or **you run**.
 | M7 | Visualise, Data, Research and News skills; Telegram | together | News (with the map) and Research built 30 Oct; Visualise, Data, Telegram later |
 | M8 | Gestures (Phase 3), then the evaluation and report (Phase 8) | **you** | palm to pause built 25 Oct; scripts/evaluate_all.py writes docs/RESULTS.md; the report later |
 | R | Recording rounds, then our own Sinhala speech model (runs alongside) | **you** | round 1 ready; training planned |
+| O | Borrowed from OpenJarvis: injection flag, reminders, Telegram, MCP client, Python runner, energy per reply | Claude drafts, you review | started 4 Dec |
 
 ---
 
@@ -496,6 +497,42 @@ Rollback: it's off by default and one setting turns it off.
 **Learn:** hand landmarks and handedness; live-stream mode and timestamps;
 debouncing and hysteresis; small state machines; why one frame is never
 enough (Codex section 7).
+
+## O. Borrowed from OpenJarvis (Claude drafts, you review)
+
+[OpenJarvis](https://github.com/open-jarvis/OpenJarvis) (Stanford,
+Apache-2.0) is a framework for local-first personal AI; a copy is on the
+laptop as `D:\OpenJarvis-main.zip`. Codex already took its trace, fetched-data
+and skill-catalog ideas (PRs #1 and #2, 21 Nov to 2 Dec). These six parts come
+next, each one a step this plan already wanted. None is a machine-learning
+part (those stay yours) and none loads a model.
+
+**Rules:** read OpenJarvis from the zip, never install it (it also installs a
+`jarvis` command); write Jarvis's own version, with a one-line
+"Adapted from OpenJarvis" note where code follows theirs, and list it in
+`THIRD_PARTY_NOTICES.md`; every action goes through the gate; anything that
+opens Jarvis to the outside is off by default.
+
+| Step | What | From OpenJarvis | Jarvis's plan |
+|---|---|---|---|
+| O1 | Flag fetched text that tries to give Jarvis instructions; hide API keys in logs; no keys in the code runner's environment | `security/injection_scanner.py`, `credential_stripper.py`, `subprocess_sandbox.py` | Phase 2 piece 6, safety test set |
+| O2 | Reminders that survive a restart, and "while you were away" | `scheduler/` | Phase 5 (proactive) |
+| O3 | Telegram, text only; from the phone only "just do it" tools run | `channels/telegram.py` | Phase 1.6 step 5, M7 |
+| O4 | MCP client, one server first; no tier set = ask first | `mcp/client.py`, `loader.py`, `transport.py` | Phase 2 step 8 |
+| O5 | Python code runner, like the MATLAB one | the clean environment and output limit from `security/subprocess_sandbox.py` | Phase 2 step 6 |
+| O6 | Graphics-card energy per reply in the telemetry summary | `telemetry/energy_nvidia.py` | M8 evaluation |
+
+**Not taken:** crypto mining (`mining/`), the Rust extension, its frontend,
+cloud voices, its 30 chat channels, model trainers, its Docker/Linux sandbox,
+and its SSRF check (Jarvis's web reader has its own).
+
+**Done when:** each step has tests, a dev-log entry and its line in
+`THIRD_PARTY_NOTICES.md`; then on the laptop: a spoken reminder rings after a
+restart; a Telegram message gets a reply and "delete that file" sent from
+Telegram is refused; with the filesystem MCP server on, a read just happens
+and a write asks first; a Python plot shows in the window; the telemetry
+summary shows joules per reply; the M3 safety set's booby-trapped files are
+counted as flagged.
 
 ## R. Recording rounds and our own Sinhala model (alongside everything)
 
