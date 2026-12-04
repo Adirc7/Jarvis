@@ -297,6 +297,30 @@ allowed_chat_ids = []
 # Also send each reminder to the allowed chats when it rings.
 reminders = false
 
+[mcp]
+# Tools from MCP servers (src/jarvis/tools/mcp.py). Each server is a program Jarvis
+# starts and talks to; its tools are offered as mcp_<server>_<tool>, each through the
+# gate. A tool with no tier below is "ask first" (a click). What servers return is
+# treated like a web page: outside data, never instructions. Servers get no API keys
+# (variables that look like secrets are never passed), so for now use ones that need none.
+enabled = false
+timeout_s = 30
+# One server first: the official filesystem server, limited to Jarvis's folder (needs
+# Node, which is on the laptop; npx downloads the server the first time). To try it,
+# copy these lines without the # into config/settings.local.toml, put your user name
+# in the path, and set enabled = true there.
+# [mcp.servers.files]
+# command = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "C:/Users/<you>/Documents/Jarvis"]
+# [mcp.servers.files.tiers]
+# read_text_file = "just do it"
+# read_multiple_files = "just do it"
+# list_directory = "just do it"
+# directory_tree = "just do it"
+# search_files = "just do it"
+# get_file_info = "just do it"
+# list_allowed_directories = "just do it"
+# (write_file, edit_file, create_directory, move_file: not listed, so ask first)
+
 [matlab]
 # "auto": MATLAB if it's installed (C: or D:, newest release), else GNU Octave
 # (free, runs most MATLAB code); or "matlab" / "octave". path: the program file,

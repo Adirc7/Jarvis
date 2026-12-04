@@ -2075,3 +2075,31 @@ from D:\OpenJarvis-main.zip, never installed).
   from the phone is refused under this rule. Timers and listing reminders work.
 - 21 new tests (`tests/test_telegram.py`), and the gate test for remote calls
   rewritten for the new rule. Whole suite: 1265 passed, 11 skipped.
+
+## 2026-12-04: borrowed from OpenJarvis, step O4: an MCP client
+
+- `tools/mcp.py`: Jarvis starts each server in `[mcp.servers.<name>]` (no
+  console window, the clean environment from step O1, so no API keys), does
+  the MCP handshake over stdin/stdout and offers its tools as
+  `mcp_<server>_<tool>`. A reader thread keeps a Windows pipe from blocking a
+  request; log lines and notifications on stdout are skipped; stderr is
+  drained so a chatty server never stalls; each request has a time limit.
+- Every MCP tool goes through Jarvis's own gate: the schema check (the parts
+  of the server's JSON schema the gate understands; unknown arguments are still
+  refused), a tier per tool from the settings, and **no tier = ask first**.
+  From the phone the step O3 rule applies. What a server returns goes to the
+  model as outside data (framed, scanned), and later tools in the same turn
+  count it as untrusted. A tool whose description tries to instruct the model
+  is left out, and Jarvis says so.
+- The servers start in the background (they never hold up Jarvis's start); one
+  that crashes or isn't installed is reported once and left out; quitting
+  stops each server with everything it started. `/status` lists them.
+- Also: the PC tools now count anything fetched earlier in the same batch of
+  tool calls as outside text (before, only the previous turns' fetches and web
+  results counted).
+- `[mcp] enabled = false`, with a commented example for the official
+  filesystem server limited to `~/Documents/Jarvis` (reads "just do it",
+  writes ask first). Not tried with the real server yet: that needs `npx` to
+  download it, which is Adhi's call.
+- 15 new tests (`tests/test_mcp.py`) against `tests/fake_mcp_server.py`, a real
+  subprocess. Whole suite: 1280 passed, 11 skipped.
