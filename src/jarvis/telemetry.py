@@ -7,7 +7,7 @@ Usage:
     turn = tel.turn()                         # one user request, end to end
     turn.mark("speech_end"); ...; turn.mark("first_audio"); turn.finish()
 
-Summarise a log file (median and p95 per stage, then one line per request):
+Summarise a log file (median and p95 per stage, GPU joules per request, then one line per request):
     python -m jarvis.telemetry                 the newest session in logs/
     python -m jarvis.telemetry logs/session-20261021-041323.jsonl
 """
@@ -71,6 +71,7 @@ class Telemetry:
         self._live_sequence = 0
         self._active_turns: dict[str, tuple[int, Turn]] = {}
         self._latest_finalized: dict[str, Any] | None = None
+        self.energy: Any = None        # gpu.GpuEnergy when the card has a counter: turns log gpu_j
         if path is not None:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -204,7 +205,17 @@ class Turn:
         self._terminal_written = False
         self._terminal_fields: dict[str, Any] = {}
         self._final_elapsed_ms: float | None = None
+        self._energy_mj = self._read_energy()
         self._tel._turn_started(self)
+
+    def _read_energy(self) -> int | None:
+        energy = self._tel.energy
+        if energy is None or self._tel.path is None:
+            return None
+        try:
+            return energy.read_mj()
+        except Exception:
+            return None
 
     @property
     def finished(self) -> bool:
@@ -337,6 +348,13 @@ class Turn:
             learnable = self.result.learnable
             kind = self.result.kind
             duration_ms = round((time.perf_counter() - self._t0) * 1000, 1)
+            meter = self._tel.energy
+            energy: dict[str, float] = {}
+            if self._energy_mj is not None and meter is not None:
+                gpu_j = meter.joules(self._energy_mj, self._read_energy())
+                if gpu_j is not None:
+                    plausible = meter.plausible(gpu_j, duration_ms / 1000)
+                    energy = {"gpu_j" if plausible else "gpu_j_dropped": gpu_j}
             safe_terminal = {key: merged[key] for key in (
                 "route", "language", "provider", "chars", "at", "reason", "heard", "how", "why",
                 "score", "answered", "label", "intent", "confidence", "failure_stage", "error_type",
@@ -359,6 +377,7 @@ class Turn:
                 "learnable": bool(learnable),
                 "marks": dict(self.marks),
                 "steps": [step.as_dict() for step in self.steps],
+                **energy,
                 **safe_terminal,
             }
             trace = dict(self.trace)
@@ -369,7 +388,8 @@ class Turn:
         self._tel.log("turn_trace", **{k: v for k, v in trace.items()
                                        if k not in {"event", "session"}})
         self._tel.log("turn", turn=self.id, marks=marks, trace_version=TRACE_SCHEMA,
-                      outcome=outcome.value, archiveable=bool(archiveable), learnable=bool(learnable), **merged)
+                      outcome=outcome.value, archiveable=bool(archiveable), learnable=bool(learnable),
+                      **{**merged, **energy})
         return self.result
 
     def cancel(self, stage: str, *, kind: str = "cancelled", **fields: Any) -> TurnResult:
@@ -450,7 +470,8 @@ def turn_rows(path: Path) -> list[dict[str, Any]]:
             "thinking_ms": _thinking_ms(llm), "thinking_chars": llm.get("thinking_chars"),
             "voice_ms": tts.get("ms"), "voice_chars": tts.get("chars"),
             "filler": marks.get("filler"), "first_audio": marks.get("first_audio"),
-            "held_back": _held_back(marks),
+            "held_back": _held_back(marks), "gpu_j": rec.get("gpu_j"),
+            "gpu_j_dropped": rec.get("gpu_j_dropped"),
         })
         pending = []
     return rows
@@ -483,10 +504,11 @@ def format_turns(rows: list[dict[str, Any]]) -> list[str]:
         "'speech', 'LLM' and '1st sentence' are how long that one step took; 'of it thinking' is",
         "the part of 'LLM' the model spent reasoning before its first word; 'held back' is how long",
         "the ready first sentence waited for a filler to finish. 'route' is the kind of request, which",
-        "picks the models (agent/router.py, [llm.routes] in settings.toml).",
+        "picks the models (agent/router.py, [llm.routes] in settings.toml). 'GPU J' is the energy the",
+        "graphics card used during the request (the whole card, so other programs count too).",
         (f"{'#':>3} {'said':>6} {'heard':<11} {'speech':>7} {'route':<8} {'LLM':>6} {'of it thinking':>15} "
          f"{'provider':<15} "
-         f"{'1st sentence':>13} {'filler':>7} {'held back':>10} {'first audio':>12}"),
+         f"{'1st sentence':>13} {'filler':>7} {'held back':>10} {'first audio':>12} {'GPU J':>7}"),
     ]
     for i, r in enumerate(rows, 1):
         said = f"{r['audio_s']:.1f}s" if r["audio_s"] is not None else "typed"
@@ -495,10 +517,11 @@ def format_turns(rows: list[dict[str, Any]]) -> list[str]:
             heard = r["heard"] + (f" {r['p']:.2f}" if r["p"] is not None else "") + ("*" if r["retranscribed"] else "")
         voice = "-" if r["voice_ms"] is None else f"{ms(r['voice_ms'])} ({r['voice_chars']} ch)"
         think = "-" if r["thinking_ms"] is None else f"{ms(r['thinking_ms'])} ({r['thinking_chars']} ch)"
+        joules = "-" if r.get("gpu_j") is None else f"{float(r['gpu_j']):.1f}"
         lines.append(
             f"{i:>3} {said:>6} {heard:<11} {ms(r['stt_ms']):>7} {r.get('route') or '-':<8} {ms(r['llm_ms']):>6} "
             f"{think:>15} {r['provider'] or '-':<15} "
-            f"{voice:>13} {ms(r['filler']):>7} {ms(r['held_back']):>10} {ms(r['first_audio']):>12}"
+            f"{voice:>13} {ms(r['filler']):>7} {ms(r['held_back']):>10} {ms(r['first_audio']):>12} {joules:>7}"
         )
     if any(r["retranscribed"] for r in rows):
         lines.append("* heard in another language, so Whisper ran a second time")
@@ -517,6 +540,38 @@ def format_turns(rows: list[dict[str, Any]]) -> list[str]:
             comp = "-" if r["compression"] is None else f"{float(r['compression']):.2f}"
             result = f"asked again ({r['unclear']})" if r["unclear"] else "sent to the LLM"
             lines.append(f"{i:>3} {heard:<11} {r['stt_chars'] or 0:>6} {lp:>11} {comp:>8}  {result}")
+    return lines
+
+
+def energy_summary(rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Joules per request (p50, p95, mean, n): all requests, then each LLM provider.
+    Empty when the log has no energy readings (no NVIDIA card, or an older log)."""
+    groups: dict[str, list[float]] = {}
+    for r in rows:
+        if r.get("gpu_j") is None:
+            continue
+        joules = float(r["gpu_j"])
+        groups.setdefault("all requests", []).append(joules)
+        groups.setdefault(r.get("provider") or "no LLM", []).append(joules)
+    return {
+        name: {"n": len(v), "p50": percentile(v, 50), "p95": percentile(v, 95), "mean": sum(v) / len(v)}
+        for name, v in groups.items()
+    }
+
+
+def format_energy(summary: dict[str, dict[str, float]], dropped: int = 0) -> list[str]:
+    if not summary and not dropped:
+        return []
+    lines = [
+        "GPU energy per request (gpu.py, NVML's counter; the whole card from the start to the end",
+        "of the request, so a game or video at the same time counts too):",
+        f"{'':32} {'n':>5} {'p50 J':>9} {'p95 J':>9} {'mean J':>9}",
+    ]
+    for name, s in summary.items():
+        lines.append(f"{name:32} {s['n']:>5} {s['p50']:>9.1f} {s['p95']:>9.1f} {s['mean']:>9.1f}")
+    if dropped:
+        lines.append(f"{dropped} left out: the counter said more than the card can draw "
+                     "(it does that when the card wakes from sleep; [telemetry] gpu_max_watts).")
     return lines
 
 
@@ -547,6 +602,11 @@ def _main(argv: list[str], log_dir: Path = Path("logs")) -> int:
     for name, s in stats.items():
         print(f"{name:32} {s['n']:>5} {s['p50']:>9.1f} {s['p95']:>9.1f} {s['mean']:>9.1f}")
     rows = turn_rows(path)
+    dropped = sum(1 for r in rows if r.get("gpu_j_dropped") is not None)
+    energy = format_energy(energy_summary(rows), dropped)
+    if energy:
+        print()
+        print("\n".join(energy))
     if rows:
         print()
         print("\n".join(format_turns(rows)))

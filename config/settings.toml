@@ -419,6 +419,12 @@ min_score = 0.85            # model score threshold, not a calibrated probabilit
 
 [telemetry]
 dir = "logs"
+# Log the joules the NVIDIA card used in each request (gpu.py, the driver's NVML counter;
+# about 1 ms per reading). Off, or no NVIDIA card: the column just stays empty.
+gpu_energy = true
+# A reading that averages more than this is logged as dropped, not counted: on the RTX 4050
+# Laptop the counter jumps to impossible values (up to 590 W) when the card wakes from sleep.
+gpu_max_watts = 150
 
 [llm]
 # Providers are tried in this order. A provider is skipped when its API key

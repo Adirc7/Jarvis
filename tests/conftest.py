@@ -61,6 +61,7 @@ def settings(tmp_path):
     s.raw["tools"]["matlab"] = False                  # nor run MATLAB or Octave
     s.raw.setdefault("ollama", {})["start"] = False   # nor start Ollama
     s.raw.setdefault("window", {})["enabled"] = False # nor open the window
+    s.raw.setdefault("telemetry", {})["gpu_energy"] = False   # nor read the real graphics card
     # Preference-worker lifecycle is exercised explicitly by its own tests.
     s.raw.setdefault("personalization", {})["enabled"] = False
     s.raw.setdefault("general", {})["log_dir"] = str(tmp_path / "logs")

@@ -2126,3 +2126,43 @@ from D:\OpenJarvis-main.zip, never installed).
   attacker. `[python] enabled = false` until Adhi turns it on.
 - 33 new tests (`tests/test_python_runner.py`, real runs). Whole suite: 1313
   passed, 11 skipped.
+
+## 2026-12-04: borrowed from OpenJarvis, step O6: GPU joules per request
+
+- `gpu.py`: `GpuEnergy` reads the card's total-energy counter
+  (`nvmlDeviceGetTotalEnergyConsumption`, millijoules) when a turn starts and
+  when it ends. Change from the plan: it calls the driver's own `nvml.dll`
+  through ctypes instead of adding `nvidia-ml-py`, so no new package and
+  nothing to download. No driver, no counter (pre-Volta cards) or a counter
+  that went back (the driver reloaded) all mean no number, never an error.
+- `telemetry.py`: the `turn` and `turn_trace` records get `gpu_j`;
+  `python -m jarvis.telemetry` prints joules per request (p50, p95, mean) for
+  all requests and for each LLM provider, and a `GPU J` column per request.
+  `[telemetry] gpu_energy = true`; one reading takes about 1 ms.
+- It measures the whole card, so a game or video playing at the same time
+  counts too, and requests that overlap each count all of it.
+- Checked on the laptop (RTX 4050 Laptop, driver 591.44), Whisper small on the
+  GPU and NVML's instant power reading sampled every 0.1 s alongside:
+
+  | what the card was doing | counter | power readings (median) |
+  |---|---|---|
+  | Whisper, 4 s | 48.0 W (195 J) | 45.2 W |
+  | Whisper again, 4 s | 47.9 W (195 J) | 45.8 W |
+  | resting right after, 4 s | 19.8 W (79 J) | 21.1 W |
+  | left alone, 5 s | 1.9 W | (not sampled: sampling wakes it) |
+  | read in a tight loop, 3 s | 565 W | 17-20 W from nvidia-smi |
+
+  So while the card works the counter agrees with the power readings within
+  5%, but when it wakes from deep sleep both jump to values it can't draw (up
+  to 590 W in single power readings). A request whose average is above
+  `[telemetry] gpu_max_watts = 150` is logged as `gpu_j_dropped` and the
+  summary says how many were left out. A short spike inside a long request
+  can still get through, so for the M8 report: warm the card first, compare
+  with an idle baseline (the card draws 2-20 W doing nothing, and that is in
+  every number), and look at the dropped count.
+- The table of real joules per request (local Ollama against Groq) waits for
+  a session where Adhi talks to Jarvis; the code path was checked end to end
+  with three timed turns on the real counter.
+- 13 new tests (`tests/test_gpu_energy.py`, a fake NVML: counter going up,
+  no driver, no counter, a failed read, a counter that went back, a reading
+  above the card's maximum, the summary).
