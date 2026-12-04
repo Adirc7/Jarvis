@@ -16,3 +16,4 @@ Adapted in Jarvis (docs/IMPLEMENTATION_PLAN.md, section O):
 |---|---|---|
 | `src/jarvis/tools/injection.py` | `security/injection_scanner.py`, `security/credential_stripper.py` | the injection patterns (extended) and the idea of redacting key shapes |
 | `src/jarvis/tools/sandbox.py` | `security/subprocess_sandbox.py` | passing a child process only an allow-list of environment variables |
+| `src/jarvis/proactive/reminders.py` | `scheduler/scheduler.py`, `scheduler/store.py` | a persisted store of due tasks and one background thread with a stop event (rewritten: a JSON file instead of SQLite) |

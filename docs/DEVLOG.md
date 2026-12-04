@@ -2024,3 +2024,27 @@ from D:\OpenJarvis-main.zip, never installed).
   texts wrongly. These are made-up examples; the real number comes from the
   pages and files Adhi collects for the M3 safety set.
 - 17 new tests (`tests/test_injection.py`).
+
+## 2026-12-04: borrowed from OpenJarvis, step O2: reminders that outlive a restart
+
+- `proactive/reminders.py`: reminders kept in `state/reminders.json` (written to
+  a new file and swapped in, so a crash never leaves half a file). One daemon
+  thread sleeps until the next one is due, at most a minute at a time, so a
+  laptop waking from sleep catches up. A file that can't be read is kept as
+  `reminders.bad.json` and Jarvis starts with none, saying so once.
+- One that fell due while Jarvis was closed is said once after the greeting
+  ("While you were away, there was a reminder: call Amma (yesterday at
+  17:00)."), then forgotten. One due less than a minute before the start just
+  rings.
+- Tools beside `set_timer`: `set_reminder` and `cancel_reminder` (do and log:
+  logged, undo works, and they ask first when the turn holds a web page or
+  comes from the phone), `list_reminders` (just do it). The model gives the
+  time as HH:MM and the day as it was said ("tomorrow", "friday", "20
+  December"); the code works out the date, so the model never needs today's
+  date. Past times and anything more than a year away are refused.
+- Replies in Sinhala and Tamil (`desk_phrases.py`); "remind", "mathak karanna"
+  and "මතක් කර" bring up the PC tools. `/status` shows how many reminders are
+  set. `[reminders] enabled = true`.
+- 36 new tests (`tests/test_reminders.py`). Whole suite: 1243 passed, 11 skipped.
+- To check on the laptop: "remind me in two minutes to stretch", quit Jarvis,
+  start it again after three minutes: it should say it once.

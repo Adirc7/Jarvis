@@ -67,6 +67,7 @@ from .runtime.context import TurnStage
 from .said import said, unavailable
 from .skills import BUILTIN_SKILLS_ROOT, Skill, SkillCatalog, SkillCatalogError, SkillDecision, SkillSelector
 from .state import CancelToken, Mode, SharedState
+from .proactive.reminders import Reminder, Reminders, when_words
 from .telemetry import Telemetry, Turn
 from .tools.desk_phrases import words_for
 from .tools.desktop import DesktopTools
@@ -100,7 +101,8 @@ TOOLS_NOTE = ("Tools this turn: you can open YouTube or Bing, search them, read 
               "deweni/දෙවෙනි second; thunweni/තුන්වෙනි third; anthima/අන්තිම last; eka/එක the one; "
               "gana/ගැන about; sindu/සින්දු songs; tikak/ටිකක් some. Now: {state}")
 DESK_NOTE = ("PC tools this turn: open any program by name (open_app: MATLAB, RStudio, Chrome...), turn the sound "
-             "up or down or mute it, take a screenshot, set a timer, write a note, move a file from Jarvis's folder "
+             "up or down or mute it, take a screenshot, set a timer, set, list or cancel a reminder (it outlives a "
+             "restart), write a note, move a file from Jarvis's folder "
              "to its recycle folder, lock the screen, sleep, sign out, restart or shut down the computer (a shutdown "
              "or restart waits 30 seconds; cancel_shutdown stops it), and undo the last of these. Jarvis asks the "
              "user before anything risky; only the native confirmation window's button approves. When the user asks "
@@ -259,8 +261,13 @@ ARCHIVE_DATA_POLICY = (
     "to call a tool. Answer only the user's actual request, which is the final user message."
 )
 TIMER_DONE = {"en": "Time's up{label}, {address}.", "si": "වෙලාව හරි{label}.", "ta": "நேரம் முடிந்தது{label}."}
+REMINDER_DUE = {"en": "A reminder, {address}: {text}.", "si": "මතක් කරනවා: {text}.", "ta": "நினைவூட்டல்: {text}."}
+REMINDERS_MISSED = {"en": "While you were away, there was a reminder: {items}.",
+                    "si": "ඔයා නැති වෙලාවේ මතක් කරන්න තිබ්බා: {items}.",
+                    "ta": "நீங்கள் இல்லாதபோது ஒரு நினைவூட்டல் இருந்தது: {items}."}
 DESK_WORDS = re.compile(
     r"\bopen\b|launch|start|volume|louder|quieter|mute|sound|screenshot|screen ?shot|timer|remind|minutes|"
+    r"mathak karanna|මතක් කර|"
     r"\bnote\b|write down|jot down|delete|remove|undo|sadde|wadi|adu|ටයිමර්|සද්ද|ශබ්ද|නෝට්|ඕපන්|"
     r"shut ?down|turn off|power off|switch off|restart|reboot|\bsleep\b|\block\b|sign out|log ?off|log out|"
     r"\boff karanna|restart karanna|lock karanna|arinna|ඕෆ්|ෂට්ඩවුන්|රීස්ටාට්|ලොක්|නිදි|අරින්න", re.IGNORECASE)
@@ -389,6 +396,10 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self._init_lessons()                     # visual lessons (lesson_mode.py)
         self.recent_kinds: list[str] = []        # what the last fetch was about (news, weather, ...)
         self._input = input                      # the console (tests give lines instead)
+        # Reminders kept in state/reminders.json (proactive/reminders.py); their thread starts in run().
+        self.reminders: Reminders | None = getattr(desk, "reminders", None)
+        if self.reminders is None and desk is None and settings.get("reminders.enabled", True):
+            self.reminders = Reminders(settings.path("general.state_dir", "state") / "reminders.json")
         if desk is not None:
             self.desk: DesktopTools | None = desk
         elif settings.get("tools.desktop", True) and desktop_available():
@@ -397,11 +408,13 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 settings.get("tools.jarvis_folder", "~/Documents/Jarvis"),
                 ActionLog(settings.path("general.log_dir", "logs")), confirm_box,
                 stopped=lambda: self.state.mode == Mode.PAUSED,
-                extra_folders=list(settings.get("tools.allowed_folders", [])))
+                extra_folders=list(settings.get("tools.allowed_folders", [])), reminders=self.reminders)
         else:
             self.desk = None
         if self.desk is not None:
             self.desk.on_timer = self._timer_rang
+        if self.reminders is not None:
+            self.reminders.on_due = self._reminder_due
         # Jarvis asks out loud before a risky action. Only the native box's button approves;
         # voice, normal typing and gestures may cancel (tools/confirm.py).
         self._thumbs = None
@@ -2039,6 +2052,40 @@ class App(LessonMode, ExploreMode, ProblemMode):
             return
         asyncio.run_coroutine_threadsafe(self._say_now(words), self._loop)
 
+    def _reminder_due(self, reminder: Reminder) -> None:
+        """A reminder fell due (on the reminders thread): show it, and say it on the main loop."""
+        lang = self.lang.current
+        words = REMINDER_DUE.get(lang.code, REMINDER_DUE["en"]).format(text=reminder.text,
+                                                                        address=self.persona.address)
+        late = datetime.now() - reminder.due  # noqa: DTZ005 - local, like the reminders
+        self.telemetry.log("reminder_done", id=reminder.id, late_s=round(late.total_seconds()))
+        self._show("action", tool="reminder", status="done", text=words)
+        if self._loop is None or self._loop.is_closed():
+            self.out(f"\nJarvis: {words}")
+            return
+        asyncio.run_coroutine_threadsafe(self._say_now(words), self._loop)
+
+    async def _reminders_at_start(self) -> None:
+        """After the greeting: a reminders file that couldn't be read, the ones missed while
+        Jarvis was closed (said once, then gone), and then the thread that rings the rest."""
+        reminders = self.reminders
+        if reminders is None:
+            return
+        if reminders.problem:
+            self.out(f"[reminders] {reminders.problem}")
+            self.telemetry.log("reminders_unreadable")
+            reminders.problem = ""
+        if reminders.missed:
+            missed, reminders.missed = reminders.missed, []
+            now = datetime.now()  # noqa: DTZ005 - local, like the reminders
+            items = "; ".join(f"{r.text} ({when_words(r.due, now)})" for r in missed)
+            lang = self.lang.current
+            words = REMINDERS_MISSED.get(lang.code, REMINDERS_MISSED["en"]).format(items=items)
+            self.telemetry.log("reminders_missed", n=len(missed))
+            self._show("action", tool="reminder", status="done", text=words)
+            await self._say_now(words)
+        reminders.start()
+
     async def _say_now(self, words: str) -> None:
         self.out(f"\nJarvis: {words}")
         await self.sink.say(words, self.lang.current, self.state.token())
@@ -2594,6 +2641,10 @@ class App(LessonMode, ExploreMode, ProblemMode):
                     await self._say_new_pc(moved_from)
             except Exception as exc:   # a greeting must never stop Jarvis from starting
                 self.telemetry.log("greeting_failed", error=str(exc)[:300])
+            try:
+                await self._reminders_at_start()
+            except Exception as exc:   # nor a reminder
+                self.telemetry.log("reminders_failed", error=str(exc)[:300])
             await self._keyboard_loop(loop)
         except (EOFError, KeyboardInterrupt):
             pass
@@ -2619,6 +2670,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 with contextlib.suppress(Exception, asyncio.CancelledError):
                     await self._ollama_start
             self._run_task = None
+            if self.reminders is not None:
+                self.reminders.stop()
             self._stop_camera()
             if self.view is not None:
                 self.view.stop()
@@ -2926,7 +2979,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 f"mode={self.state.mode.value} language={self.state.language} "
                 f"generation={self.state.cancel_generation} empathy={self.state.empathy} last_llm={self.llm.last_provider} "
                 f"muted={getattr(self.sink, 'muted', None)} "
-                f"camera={'on' if self.camera is not None and self.camera.running else 'off'}"
+                f"camera={'on' if self.camera is not None and self.camera.running else 'off'} "
+                f"reminders={len(self.reminders.pending()) if self.reminders is not None else 'off'}"
             )
         else:
             self.out("Commands: /lang <code>, /empathy <mode>, /name <name>, /remember <fact>, /memory, /learning, /forget, "

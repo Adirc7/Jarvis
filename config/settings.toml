@@ -276,6 +276,13 @@ enabled = true
 # Keyword-only routes have no classifier confidence and use unambiguous routes.
 min_confidence = 0.6
 
+[reminders]
+# "Remind me at 5 to call Amma": kept in state/reminders.json, so they still ring
+# after a restart; one that fell due while Jarvis was closed is said once at the
+# next start ("While you were away..."). The set_reminder, list_reminders and
+# cancel_reminder tools (src/jarvis/proactive/reminders.py).
+enabled = true
+
 [matlab]
 # "auto": MATLAB if it's installed (C: or D:, newest release), else GNU Octave
 # (free, runs most MATLAB code); or "matlab" / "octave". path: the program file,
