@@ -2048,3 +2048,30 @@ from D:\OpenJarvis-main.zip, never installed).
 - 36 new tests (`tests/test_reminders.py`). Whole suite: 1243 passed, 11 skipped.
 - To check on the laptop: "remind me in two minutes to stretch", quit Jarvis,
   start it again after three minutes: it should say it once.
+
+## 2026-12-04: borrowed from OpenJarvis, step O3: Telegram, text only
+
+- `channels/telegram.py`: a bot with the standard library (urllib long
+  polling, no new package), on its own thread; backs off when the network is
+  down and says so once per outage; replies split at 4,096 characters.
+- Only chats in `[telegram] allowed_chat_ids` are answered. Any other chat gets
+  no reply at all; the console prints its id once, so Adhi can add his own.
+  Messages sent while Jarvis was off aren't acted on later (one note asks to
+  send them again). The token stays in .env and is redacted from every log.
+- The remote rule (ROADMAP Phase 1.6) is now in the gate itself:
+  `REMOTE_TURN` marks a Telegram turn, and any tool above "just do it" is
+  cancelled without opening the laptop's confirm box ("That needs a click at
+  the laptop, so I didn't do it."). Before, a remote "do and log" call opened
+  the box, which could have let whoever is at the laptop approve it. The app's
+  gate calls now use `asyncio.to_thread`, which carries the turn's context to
+  the worker thread (`run_in_executor` doesn't).
+- A Telegram turn gets a quiet text sink: the laptop doesn't speak, the reply
+  goes to the chat, and the window and console show both sides. `/status` and
+  `/stop` work from the phone. `[telegram] reminders = true` also sends
+  reminders to the phone.
+- Off by default. Adhi's part: @BotFather, the token in .env, `enabled = true`
+  and the chat id in `config/settings.local.toml`.
+- A consequence to decide: `set_reminder` is "do and log", so "remind me at 5"
+  from the phone is refused under this rule. Timers and listing reminders work.
+- 21 new tests (`tests/test_telegram.py`), and the gate test for remote calls
+  rewritten for the new rule. Whole suite: 1265 passed, 11 skipped.

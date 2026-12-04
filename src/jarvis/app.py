@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -72,7 +73,7 @@ from .telemetry import Telemetry, Turn
 from .tools.desk_phrases import words_for
 from .tools.desktop import DesktopTools
 from .tools.desktop import available as desktop_available
-from .tools.gate import ActionLog
+from .tools.gate import REMOTE_TURN, ActionLog
 from .tools.info import InfoTools
 from .tools.injection import scan
 from .tools.matlab import MatlabTools
@@ -81,6 +82,8 @@ from .voice.sink import TextSink
 
 HISTORY_TURNS = 12
 _PREFERENCE_TURN = ContextVar("jarvis_preference_turn", default=None)
+# A turn from the phone (channels/telegram.py) answers in text only: the laptop doesn't speak it.
+_TURN_SINK: ContextVar[TextSink | None] = ContextVar("jarvis_turn_sink", default=None)
 # Words that suggest a request about the browser, YouTube or media, in English,
 # Singlish and Sinhala. Used only with [tools] model_tools = "likely", which
 # offers the tools only on such turns; the default "always" offers them on
@@ -331,6 +334,15 @@ class ToolSaid:
 
 
 class App(LessonMode, ExploreMode, ProblemMode):
+    @property
+    def sink(self) -> TextSink:
+        """Where replies go: the voice (or the console), or, in a Telegram turn, only that turn's text."""
+        return _TURN_SINK.get() or self._sink
+
+    @sink.setter
+    def sink(self, value: TextSink) -> None:
+        self._sink = value
+
     def __init__(
         self,
         settings: Settings,
@@ -415,6 +427,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self.desk.on_timer = self._timer_rang
         if self.reminders is not None:
             self.reminders.on_due = self._reminder_due
+        self.telegram = None                     # the phone, text only (channels/telegram.py): started in run()
         # Jarvis asks out loud before a risky action. Only the native box's button approves;
         # voice, normal typing and gestures may cancel (tools/confirm.py).
         self._thumbs = None
@@ -1152,9 +1165,9 @@ class App(LessonMode, ExploreMode, ProblemMode):
         if self.panel == "map" and self.info is not None and short <= 5:
             layer = next((k for k, rx in MAP_LAYER_RX.items() if rx.search(normalize(text))), None)
             if layer is not None:
-                out = await asyncio.get_running_loop().run_in_executor(
-                    None, lambda: self.info.call("map_view", json.dumps({"action": "layer", "layer": layer}),
-                                                 turn_id=turn.id))
+                out = await asyncio.to_thread(   # to_thread: the gate sees this turn's REMOTE_TURN
+                    lambda: self.info.call("map_view", json.dumps({"action": "layer", "layer": layer}),
+                                           turn_id=turn.id))
                 self._record_tool_outcome(turn, "map_view", out)
                 return await self._tool_reply(text, ToolSaid("map_layer", words_for(out, self.lang.current.code)),
                                               turn, token, trace=False)
@@ -1712,8 +1725,9 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 problem_call = call
                 continue
             if self.info is not None and call.name in self.info.names():
-                outcome = await loop.run_in_executor(
-                    None, lambda c=call: self.info.call(c.name, c.arguments, turn_id=turn.id))
+                # to_thread, not run_in_executor: it carries this turn's context (a Telegram
+                # turn's REMOTE_TURN) to the gate on the worker thread.
+                outcome = await asyncio.to_thread(lambda c=call: self.info.call(c.name, c.arguments, turn_id=turn.id))
                 self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
                                    reasons=outcome.reasons[:3], arguments=call.arguments[:200])
                 self._record_tool_outcome(turn, call.name, outcome)
@@ -1733,8 +1747,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 self._matlab_at = time.monotonic()
                 arguments = call.arguments
                 for attempt in range(2):                       # the run, and one repair if it hit an error
-                    job = loop.run_in_executor(
-                        None, lambda a=arguments: self.matlab.call("run_matlab", a, turn_id=turn.id))
+                    job = asyncio.ensure_future(asyncio.to_thread(
+                        lambda a=arguments: self.matlab.call("run_matlab", a, turn_id=turn.id)))
                     if self.matlab.will_ask(arguments):          # the click box is opening: say where the code is
                         words = MATLAB_ASK if attempt == 0 else MATLAB_FIXED
                         await self.sink.say(words.get(lang.code, words["en"]), lang, token)
@@ -1763,9 +1777,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 # papers): anything above "just do it" needs a click.
                 untrusted = (had_web_results or bool(self.web is not None and self.web.listed)
                              or bool(self._recent_info_note()))
-                outcome = await loop.run_in_executor(
-                    None, lambda c=call, u=untrusted: self.desk.call(
-                        c.name, c.arguments, untrusted=u, turn_id=turn.id))
+                outcome = await asyncio.to_thread(
+                    lambda c=call, u=untrusted: self.desk.call(c.name, c.arguments, untrusted=u, turn_id=turn.id))
                 self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
                                    reasons=outcome.reasons[:3], arguments=call.arguments[:200])
                 self._record_tool_outcome(turn, call.name, outcome)
@@ -2060,10 +2073,82 @@ class App(LessonMode, ExploreMode, ProblemMode):
         late = datetime.now() - reminder.due  # noqa: DTZ005 - local, like the reminders
         self.telemetry.log("reminder_done", id=reminder.id, late_s=round(late.total_seconds()))
         self._show("action", tool="reminder", status="done", text=words)
+        if self.telegram is not None and self.settings.get("telegram.reminders", False):
+            for chat_id in sorted(self.telegram.allowed):     # this thread may wait on the network
+                self.telegram.send(chat_id, words)
         if self._loop is None or self._loop.is_closed():
             self.out(f"\nJarvis: {words}")
             return
         asyncio.run_coroutine_threadsafe(self._say_now(words), self._loop)
+
+    # ---- Telegram: the phone, text only (channels/telegram.py) -------------------------------
+    def _start_telegram(self, loop: asyncio.AbstractEventLoop) -> None:
+        if not self.settings.get("telegram.enabled", False):
+            return
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        if not token:
+            self.out("[telegram] on in the settings, but .env has no TELEGRAM_BOT_TOKEN; staying off.")
+            return
+        try:
+            allowed = [int(c) for c in self.settings.get("telegram.allowed_chat_ids", [])]
+        except (TypeError, ValueError):
+            self.out("[telegram] allowed_chat_ids should be numbers, like [123456789]; staying off.")
+            return
+        from .channels.telegram import Telegram
+
+        def arrived(chat_id: int, text: str) -> None:            # on the Telegram thread
+            asyncio.run_coroutine_threadsafe(self._telegram_turn(chat_id, text), loop)
+
+        self.telegram = Telegram(token, allowed, on_message=arrived, on_stranger=self._telegram_stranger,
+                                 on_problem=lambda text: self.out(f"\n[telegram] {text}"))
+        self.telegram.start()
+        self.out(f"[telegram] on, answering {len(allowed)} chat(s)." + (
+            "" if allowed else " None allowed yet: send the bot a message and its chat id is printed here."))
+        self.telemetry.log("telegram_start", chats=len(allowed))
+
+    def _telegram_stranger(self, chat_id: int, name: str) -> None:
+        """A chat that isn't allowed: it got no reply. Said once, so Adhi can add his own."""
+        who = f" ({name})" if name else ""
+        self.out(f"\n[telegram] A message from chat {chat_id}{who} got no reply: it isn't in [telegram] "
+                 "allowed_chat_ids. If it was you, add that number in config/settings.local.toml and restart.")
+        self.telemetry.log("telegram_stranger")
+
+    def _telegram_command(self, command: str) -> str:
+        if command == "/stop":
+            self.bus.publish(KillSwitchPressed(source="telegram"))
+            return "Stopped."
+        if command == "/status":
+            reminders = len(self.reminders.pending()) if self.reminders is not None else "off"
+            return (f"Jarvis is on ({self.state.mode.value}). Language: {self.lang.current.name}. "
+                    f"Reminders set: {reminders}. Last model: {self.llm.last_provider or 'none yet'}.")
+        if command == "/start":
+            return ("Jarvis here. Text me as you'd talk to me at the laptop. From here I answer and do the "
+                    "safe things; anything that needs a click (deleting, sending, running code, shutting down) "
+                    "waits until you're at the laptop. /status, /stop.")
+        return "From Telegram only /status and /stop work."
+
+    async def _telegram_turn(self, chat_id: int, text: str) -> str:
+        """One message from the phone. A command, or a turn that is remote (the gates run only
+        "just do it" tools and never open the confirm box) and quiet (the laptop doesn't speak);
+        the reply goes back to the chat and shows in the window and the console."""
+        self.out(f"\n[telegram] You: {text}")
+        self.telemetry.log("telegram_in", chars=len(text))
+        if text.startswith("/"):
+            reply = self._telegram_command(text.split()[0].split("@")[0].lower())
+        else:
+            sink_mark, remote_mark = _TURN_SINK.set(TextSink(lambda *a, **k: None)), REMOTE_TURN.set(True)
+            try:
+                reply = await self.handle_text(text, source="telegram") or "Stopped."
+            except Exception as exc:  # noqa: BLE001 - the phone still gets an answer; the log says why
+                self.telemetry.log("telegram_failed", error=type(exc).__name__)
+                reply = "Sorry, that went wrong on the laptop."
+            finally:
+                _TURN_SINK.reset(sink_mark)
+                REMOTE_TURN.reset(remote_mark)
+        self.out(f"[telegram] Jarvis: {reply}")
+        sent = await asyncio.to_thread(self.telegram.send, chat_id, reply) if self.telegram is not None else False
+        self.telemetry.log("telegram_out", chars=len(reply), sent=sent)
+        return reply
 
     async def _reminders_at_start(self) -> None:
         """After the greeting: a reminders file that couldn't be read, the ones missed while
@@ -2627,6 +2712,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self._start_camera()
         moved_from = self._note_machine()
         self._start_window()
+        self._start_telegram(loop)
         self._run_task = asyncio.current_task()
         self._ollama_start = loop.run_in_executor(None, self._start_ollama)
         if self.standin is not None:
@@ -2672,6 +2758,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self._run_task = None
             if self.reminders is not None:
                 self.reminders.stop()
+            if self.telegram is not None:
+                self.telegram.stop()
             self._stop_camera()
             if self.view is not None:
                 self.view.stop()
@@ -2980,7 +3068,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 f"generation={self.state.cancel_generation} empathy={self.state.empathy} last_llm={self.llm.last_provider} "
                 f"muted={getattr(self.sink, 'muted', None)} "
                 f"camera={'on' if self.camera is not None and self.camera.running else 'off'} "
-                f"reminders={len(self.reminders.pending()) if self.reminders is not None else 'off'}"
+                f"reminders={len(self.reminders.pending()) if self.reminders is not None else 'off'} "
+                f"telegram={'on' if self.telegram is not None else 'off'}"
             )
         else:
             self.out("Commands: /lang <code>, /empathy <mode>, /name <name>, /remember <fact>, /memory, /learning, /forget, "

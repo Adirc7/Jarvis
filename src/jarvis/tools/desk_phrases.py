@@ -54,6 +54,7 @@ PHRASES: dict[str, dict[str, str]] = {
         "nothing_to_undo": "ආපහු හරවන්න දෙයක් නෑ.",
         "refused": "සමාවෙන්න, ඒක කරන්න මට බෑ.",
         "cancelled": "හරි, මම ඒක කළේ නෑ.",
+        "at_the_laptop": "ඒකට ලැප්ටොප් එකේ ක්ලික් කරන්න ඕනේ, ඒ නිසා මම ඒක කළේ නෑ. ලැප්ටොප් එක ළඟදී ආයේ කියන්න.",
         "stopped": "නැවැත්තුවා.",
         "failed": "සමාවෙන්න, ඒක හරි ගියේ නෑ.",
         "unconfirmed": "මම උත්සාහ කළා, ඒත් ඒක වුණාද කියලා බලාගන්න බැරි වුණා.",
@@ -119,6 +120,7 @@ PHRASES: dict[str, dict[str, str]] = {
         "nothing_to_undo": "மாற்றியமைக்க எதுவும் இல்லை.",
         "refused": "மன்னிக்கவும், அதை என்னால் செய்ய முடியாது.",
         "cancelled": "சரி, நான் அதைச் செய்யவில்லை.",
+        "at_the_laptop": "அதற்கு லேப்டாப்பில் ஒரு கிளிக் தேவை, அதனால் நான் அதைச் செய்யவில்லை. லேப்டாப் அருகில் மீண்டும் கேளுங்கள்.",
         "stopped": "நிறுத்தினேன்.",
         "failed": "மன்னிக்கவும், அது வேலை செய்யவில்லை.",
         "unconfirmed": "முயற்சித்தேன், ஆனால் அது நடந்ததா என்று உறுதிப்படுத்த முடியவில்லை.",
@@ -173,7 +175,9 @@ def words_for(outcome: Any, lang: str) -> str:
     elif outcome.status == "unconfirmed":
         key, values = "unconfirmed", {}
     elif outcome.status == "cancelled":
-        key, values = ("stopped" if outcome.text == "Stopped." else "cancelled"), {}
+        key = ("at_the_laptop" if "remote" in outcome.reasons
+               else "stopped" if outcome.text == "Stopped." else "cancelled")
+        values = {}
     elif outcome.status == "refused":
         key, values = ("nothing_to_undo" if "nothing to undo" in outcome.reasons else "refused"), {}
     else:

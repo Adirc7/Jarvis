@@ -22,6 +22,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,10 @@ from .registry import Args, Registry, Result, Tier, Tool
 Confirm = Callable[[Tool, Args, str], bool]
 TRUSTED_CONFIRMATION_METHODS = frozenset({"click"})
 _ACTION_LOG_LOCK = threading.Lock()
+# Set for a turn that came from the phone (channels/telegram.py). Read by every gate, so a tool
+# reached any way during that turn is remote, even if its caller forgot to say so.
+REMOTE_TURN: ContextVar[bool] = ContextVar("jarvis_remote_turn", default=False)
+AT_THE_LAPTOP = "That needs a click at the laptop, so I didn't do it. Ask me again there."
 
 
 # ---- arguments -------------------------------------------------------------------
@@ -206,8 +211,15 @@ class Gate:
             if problems:
                 return self._refuse(name, problems, args, turn_id=turn_id, action_id=action_id, tier=tier)
 
+        remote = remote or REMOTE_TURN.get()
         ask = tool.tier is Tier.ASK_FIRST or (tool.tier is Tier.DO_AND_LOG and (untrusted or remote))
         confirmed_by = None
+        if ask and remote:
+            # Nobody is at the laptop to click, and the box must never pop up for whoever is
+            # (ROADMAP Phase 1.6): from the phone only "just do it" tools run.
+            self.log.write(action_id=action_id, turn_id=turn_id, tool=name, args=args, tier=tier,
+                           decision="cancelled", reasons=["remote"])
+            return Outcome("cancelled", AT_THE_LAPTOP, name, reasons=["remote"], action_id=action_id, tier=tier)
         if ask:
             words = tool.what_it_will_do(args)
             ask_for_action = getattr(self.confirm, "ask_for_action", None) if self.confirm is not None else None
