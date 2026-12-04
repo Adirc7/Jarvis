@@ -321,6 +321,17 @@ timeout_s = 30
 # list_allowed_directories = "just do it"
 # (write_file, edit_file, create_directory, move_file: not listed, so ask first)
 
+[python]
+# Python code the model writes for a calculation, a simulation or a plot
+# (src/jarvis/tools/python_runner.py). Every run asks first (a click); the code, its
+# output and figures go on the board. Code that imports anything outside a short list
+# (maths, numpy, scipy, sympy, matplotlib...) or touches files, the system or eval is
+# refused before you're asked. Honest limit: this stops accidents, not a determined
+# attacker, so it's off until you turn it on. Runs live in ~/Documents/Jarvis/python-runs.
+enabled = false
+# Seconds before a run is stopped.
+timeout_s = 30
+
 [matlab]
 # "auto": MATLAB if it's installed (C: or D:, newest release), else GNU Octave
 # (free, runs most MATLAB code); or "matlab" / "octave". path: the program file,

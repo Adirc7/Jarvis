@@ -78,6 +78,7 @@ from .tools.info import InfoTools
 from .tools.injection import scan
 from .tools.matlab import MatlabTools
 from .tools.mcp import McpTools
+from .tools.python_runner import PythonTools
 from .tools.web import TOOL_SPECS, WebTools
 from .voice.sink import TextSink
 
@@ -214,6 +215,11 @@ ANSWER_NOTES = {
             "for detail."),
     # 2 Nov, Adhi: explain the background, what's special, and the plot by your own analysis; the code and
     # the numbers are on the board already, so don't read them out.
+    "python": ("The code, its output and any figures are on the board in Jarvis's window, where the user can see "
+               "them: never read the code aloud or list numbers one after another. Explain the result in spoken "
+               "words, about 100 to 150 words: what was computed and how, the two or three numbers that matter "
+               "and what they mean, and what a figure shows only as far as the printed output supports. If it "
+               "failed or was refused, say why in plain words and what would fix it."),
     "matlab": ("The code, its output and the figures are on the board in Jarvis's window, where the user can see "
                "them: never read the code or list numbers one after another. Explain it like a good lecturer, in "
                "spoken words, about 150 to 200 words: first what the equation or problem is and where it comes "
@@ -241,6 +247,8 @@ MATLAB_WORDS = re.compile(
     r"matlab|octave|simulink|ode45|ode23|\bnumerical(?:ly)?\b|\.m file|run (?:the|this|that|my) code|"
     r"මැට්ලැබ්", re.IGNORECASE)
 MATLAB_BY_NAME = re.compile(r"matlab|octave|මැට්ලැබ්", re.IGNORECASE)
+PYTHON_WORDS = re.compile(r"\bpython\b|numpy|scipy|sympy|matplotlib|\bplot\b|\bgraph\b|simulat\w*|"
+                          r"පයිතන්", re.IGNORECASE)
 # Something to do in MATLAB (with its name, or right after a request that named it: "run it and show me").
 MATLAB_ACTION = re.compile(r"\b(?:solve|plot|graph|draw|run|simulat\w*|comput\w*|calculat\w*|execute|"
                            r"integrat\w*|differentiat\w*|show)\b", re.IGNORECASE)
@@ -367,6 +375,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         matlab: MatlabTools | None = None,
         skill_catalog: SkillCatalog | None = None,
         mcp: McpTools | None = None,
+        python: PythonTools | None = None,
     ):
         self.settings = settings
         self.persona = persona or Persona.load()
@@ -471,6 +480,16 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                 stopped=lambda: self.state.mode == Mode.PAUSED,
                                 timeout_s=float(settings.get("mcp.timeout_s", 30)),
                                 on_problem=lambda text: self.out(f"\n[mcp] {text}"))
+        # Python code for calculations and plots (tools/python_runner.py): ask first, off by default.
+        self.python: PythonTools | None = python
+        if python is None and settings.get("python.enabled", False):
+            from .tools.confirm import confirm_box
+            self.python = PythonTools(settings.get("tools.jarvis_folder", "~/Documents/Jarvis"),
+                                      ActionLog(settings.path("general.log_dir", "logs")),
+                                      confirm_box if desktop_available() else None,
+                                      timeout_s=float(settings.get("python.timeout_s", 30)))
+        if self.python is not None and not self.python.board_given:
+            self.python.show_board = self._board_from_tool
         self.skill_catalog, self.skill_selector = self._load_skills(skill_catalog)
         self.recent_info: tuple[float, str] | None = None     # (when, what was fetched) for follow-ups
         self.view = None                                       # the window (ui/server.py), started by run()
@@ -582,7 +601,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         """All built-in tool names a packaged skill may request, available or not this session."""
         names = {name for group in TOOL_GROUPS.values() for name in group}
         names.update(spec["function"]["name"] for spec in TOOL_SPECS)
-        names.update({LESSON_SPEC["function"]["name"], SOLVE_SPEC["function"]["name"], "run_matlab"})
+        names.update({LESSON_SPEC["function"]["name"], SOLVE_SPEC["function"]["name"], "run_matlab", "run_python"})
         if self.desk is not None:
             names.update(self.desk.registry.names())
         if self.info is not None:
@@ -1505,6 +1524,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
             "visual": {LESSON_SPEC["function"]["name"]},
             "problem": {SOLVE_SPEC["function"]["name"]},
             "matlab": {"run_matlab"},
+            "python": {"run_python"},
         }.get(group, set())
 
     def _tool_offer_notes(self, offered_names: set[str], groups: set[str]) -> str:
@@ -1524,7 +1544,11 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                " for MATLAB, numerical solutions and simulations; the user clicks to approve each "
                                "run, and the code, output and figures show on the board. Never say you ran or "
                                "plotted something unless run_matlab did it, and never read code aloud: it goes "
-                               "in run_matlab")}
+                               "in run_matlab"),
+                    "python": ("run_python to run Python (numpy, scipy, sympy, matplotlib) for a calculation, "
+                               "a simulation or a plot; the user clicks to approve each run, and the code, output "
+                               "and figures show on the board. Never say you ran or plotted something unless "
+                               "run_python did it, and never read code aloud")}
             notes += ("\n\nKnowledge tools this turn: " + "; ".join(group_notes[g] for g in sorted(groups))
                       + ". Several at once is fine.")
         return notes
@@ -1586,6 +1610,10 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                                 and HAS_NUMBER.search(text) and not NOT_HERE.search(text))):
             groups.add("problem")                             # a worked problem in the window (problem_mode.py)
             specs.append(SOLVE_SPEC)
+        if self.python is not None and (every or route in ("maths", "code") or PYTHON_WORDS.search(text)
+                                        or ("python" in self.recent_kinds and self._recent_info_note())):
+            groups.add("python")                              # Python code (tools/python_runner.py)
+            specs += self.python.specs()
         if self.matlab is not None and (every or MATLAB_WORDS.search(text) or self._matlab_named_last()
                                         or ("matlab" in self.recent_kinds and self._recent_info_note())):
             groups.add("matlab")                              # MATLAB or Octave (tools/matlab.py)
@@ -1593,9 +1621,9 @@ class App(LessonMode, ExploreMode, ProblemMode):
             if not every and MATLAB_BY_NAME.search(text):
                 # Asked for MATLAB by name: run_matlab only (1 Nov: offered the board too, the model drew
                 # the working on the board instead of running MATLAB).
-                dropped = {"show_on_board", "check_maths", "show_lesson", "solve_problem"}
+                dropped = {"show_on_board", "check_maths", "show_lesson", "solve_problem", "run_python"}
                 specs = [sp for sp in specs if sp["function"]["name"] not in dropped]
-                groups -= {"maths", "visual", "problem"}
+                groups -= {"maths", "visual", "problem", "python"}
         offered_names = {self._tool_name(spec) for spec in specs}
         return self._tool_offer_notes(offered_names, groups), specs, groups
 
@@ -1790,6 +1818,21 @@ class App(LessonMode, ExploreMode, ProblemMode):
                     fetched.append(("matlab", data["for_model"]))   # ran, failed or refused: the model explains
                 result = ToolSaid(f"matlab_{outcome.status}", words_for(outcome, lang.code))
                 self._show("action", tool=call.name, status=outcome.status, text=outcome.text)
+            elif self.python is not None and call.name in self.python.names():
+                # Python code (tools/python_runner.py): checked, shown on the board, then a click runs it.
+                outcome = await asyncio.to_thread(
+                    lambda c=call: self.python.call(c.name, c.arguments, turn_id=turn.id))
+                self._record_tool_outcome(turn, call.name, outcome)
+                data = outcome.result.data if outcome.result is not None else {}
+                self.telemetry.log("model_tool", name=call.name, ok=outcome.acted, status=outcome.status,
+                                   reasons=outcome.reasons[:3], arguments=call.arguments[:200])
+                self.telemetry.log("python_run", status=outcome.status, figures=len(data.get("figures", [])),
+                                   errors=[e[:200] for e in data.get("errors", [])][:3],
+                                   timed_out=data.get("timed_out", False))
+                if data.get("for_model") and outcome.status != "cancelled":
+                    fetched.append(("python", data["for_model"]))     # ran, failed or refused: the model explains
+                result = ToolSaid(f"python_{outcome.status}", words_for(outcome, lang.code))
+                self._show("action", tool=call.name, status=outcome.status, text=outcome.text)
             elif self.mcp is not None and call.name in self.mcp.names():
                 # A tool from an MCP server (tools/mcp.py): its own gate, tiers from the settings
                 # (none set: ask first), and what it returns goes to the model as outside data.
@@ -1929,7 +1972,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                  on_text=self._typed_in_window, on_ui=self._window_ui,
                                  board=lambda: self.info.board if self.info is not None else None,
                                  lesson=self._lesson_data,
-                                 figure=self.matlab.figure if self.matlab is not None else lambda run, name: None,
+                                 figure=self._figure,
                                  problem=self._problem_data, on_upload=self._window_upload)
             url = self.view.start()
         except OSError as exc:                       # the port is taken (another Jarvis running?)
@@ -2115,6 +2158,12 @@ class App(LessonMode, ExploreMode, ProblemMode):
         asyncio.run_coroutine_threadsafe(self._say_now(words), self._loop)
 
     # ---- Telegram: the phone, text only (channels/telegram.py) -------------------------------
+    def _figure(self, run: str, name: str) -> Path | None:
+        """A figure for the window: a Python run's (py-...) or a MATLAB run's; each checks both names."""
+        if run.startswith("py-"):
+            return self.python.figure(run, name) if self.python is not None else None
+        return self.matlab.figure(run, name) if self.matlab is not None else None
+
     def _start_telegram(self, loop: asyncio.AbstractEventLoop) -> None:
         if not self.settings.get("telegram.enabled", False):
             return
@@ -3107,7 +3156,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 f"camera={'on' if self.camera is not None and self.camera.running else 'off'} "
                 f"reminders={len(self.reminders.pending()) if self.reminders is not None else 'off'} "
                 f"telegram={'on' if self.telegram is not None else 'off'} "
-                f"mcp={self.mcp.status() if self.mcp is not None else 'off'}"
+                f"mcp={self.mcp.status() if self.mcp is not None else 'off'} "
+                f"python={'on' if self.python is not None else 'off'}"
             )
         else:
             self.out("Commands: /lang <code>, /empathy <mode>, /name <name>, /remember <fact>, /memory, /learning, /forget, "

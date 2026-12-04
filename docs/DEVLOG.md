@@ -2103,3 +2103,26 @@ from D:\OpenJarvis-main.zip, never installed).
   download it, which is Adhi's call.
 - 15 new tests (`tests/test_mcp.py`) against `tests/fake_mcp_server.py`, a real
   subprocess. Whole suite: 1280 passed, 11 skipped.
+
+## 2026-12-04: borrowed from OpenJarvis, step O5: a Python code runner
+
+- `tools/python_runner.py`, shaped like the MATLAB runner: `run_python` (ask
+  first), one folder per run in `~/Documents/Jarvis/python-runs`, the code shown
+  on the board while the click box is open, then the output, errors and
+  figures (Jarvis's wrapper saves every open matplotlib figure as a PNG; the
+  window serves `py-...` runs next to MATLAB's).
+- Checked before anyone is asked, with Python's own parser: imports only from
+  a short list (maths, statistics, numpy, scipy, sympy, matplotlib and a few
+  standard modules), no eval/exec/open/getattr/`__import__`, no
+  double-underscore names (except `__name__`), none of the file or system
+  functions of the allowed packages (numpy.save, savefig, scipy.io, sympify
+  ...). Refused code is never asked about; the model hears why and can
+  rewrite it.
+- Runs as `python -I -X utf8` with the clean environment (no API keys),
+  `MPLBACKEND=Agg`, at most 30 s (then the process tree is stopped); only the
+  first 20,000 printed characters are kept, and the rest is read and dropped,
+  not written to disk (C: is nearly full).
+- Honest limit, as the ROADMAP says: this stops accidents, not a determined
+  attacker. `[python] enabled = false` until Adhi turns it on.
+- 33 new tests (`tests/test_python_runner.py`, real runs). Whole suite: 1313
+  passed, 11 skipped.
