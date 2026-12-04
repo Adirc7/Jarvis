@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .runtime.context import TraceStep, TurnContext, TurnOutcome, TurnResult, TurnStage
+from .tools.injection import redact
 
 TRACE_SCHEMA = 1
 _CURRENT_TURN: ContextVar[Any] = ContextVar("jarvis_current_turn", default=None)
@@ -95,7 +96,7 @@ class Telemetry:
         if current is not None and "turn" not in fields:
             fields = {"turn": current.id, **fields}
         record = {"t": round(time.time(), 3), "session": self.session_id, "event": event, **fields}
-        line = json.dumps(record, ensure_ascii=False, default=str)
+        line = redact(json.dumps(record, ensure_ascii=False, default=str))    # an error that echoes a key
         with self._lock:
             path = self.path
             if path is None:

@@ -35,6 +35,7 @@ from typing import Any
 
 from .gate import ActionLog, Confirm, Gate, Outcome
 from .registry import Args, Registry, Result, Tier, Tool
+from .sandbox import safe_env
 
 MAX_FIGURES = 8
 OUTPUT_CHARS = 4000
@@ -330,8 +331,9 @@ class Engine:
 
     def environment(self, base: dict[str, str] | None = None) -> dict[str, str]:
         """What Octave's own launcher (octave.bat) sets up: its bin folder first on PATH (gnuplot and
-        Ghostscript for the figures live there) and the MSYS tools beside it. MATLAB needs nothing."""
-        env = dict(os.environ if base is None else base)
+        Ghostscript for the figures live there) and the MSYS tools beside it. MATLAB needs nothing.
+        Either way only the variables a program needs are passed on, never the API keys (sandbox.py)."""
+        env = safe_env(base, prefixes=("MATLAB", "MLM_", "LM_LICENSE", "OCTAVE", "GNUPLOT"))
         if self.kind != "octave":
             return env
         first = [str(self.exe.parent)]

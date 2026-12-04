@@ -73,6 +73,7 @@ from .tools.desktop import DesktopTools
 from .tools.desktop import available as desktop_available
 from .tools.gate import ActionLog
 from .tools.info import InfoTools
+from .tools.injection import scan
 from .tools.matlab import MatlabTools
 from .tools.web import TOOL_SPECS, WebTools
 from .voice.sink import TextSink
@@ -1918,6 +1919,20 @@ class App(LessonMode, ExploreMode, ProblemMode):
             return ""
         return "\n\n" + FETCHED_DATA_POLICY + " This material was fetched for an earlier question."
 
+    def _flag_injection(self, data: str, kinds: list[str]) -> None:
+        """Fetched text that tries to instruct Jarvis (tools/injection.py) is counted, and Adhi told.
+
+        Nothing else changes: the text is already untrusted data, so anything risky still needs a click."""
+        findings = scan(data.replace("\\n", "\n").replace('\\"', '"'))     # pages arrive as JSON text
+        if not findings:
+            return
+        self.telemetry.log("injection_flag", kinds=kinds, found=[f.name for f in findings],
+                           levels=[f.level for f in findings])
+        if any(f.level == "high" for f in findings):
+            note = "This page tried to give me instructions; I ignored them."
+            self.out(f"\n[safety] {note}")
+            self._show("action", tool="safety", status="refused", text=note)
+
     @staticmethod
     def _fetched_data_message(data: str, source: str, limit: int) -> dict[str, str]:
         """Frame outside text as one JSON string so data cannot close a textual delimiter."""
@@ -1954,6 +1969,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         lang = self.lang.current
         kinds = list(dict.fromkeys(kind for kind, _ in fetched))
         data = "\n\n".join(block for _, block in fetched)
+        self._flag_injection(data, kinds)
         self.recent_info = (time.monotonic(), data)
         self.recent_kinds = kinds
         system = self.system_prompt(text)

@@ -14,3 +14,5 @@ Adapted in Jarvis (docs/IMPLEMENTATION_PLAN.md, section O):
 
 | Jarvis file | OpenJarvis file | What was taken |
 |---|---|---|
+| `src/jarvis/tools/injection.py` | `security/injection_scanner.py`, `security/credential_stripper.py` | the injection patterns (extended) and the idea of redacting key shapes |
+| `src/jarvis/tools/sandbox.py` | `security/subprocess_sandbox.py` | passing a child process only an allow-list of environment variables |

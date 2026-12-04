@@ -1995,3 +1995,32 @@ window server: every number matches SymPy, every button reaches Jarvis.
   and post-stop provider results are discarded. Read buttons resolve their
   stored index even when model tools are off. The expanded focused suite passed
   255 tests; the complete suite passed 1,130 tests with 18 hardware/model skips.
+
+## 2026-12-04: borrowed from OpenJarvis, step O1: the injection flag, keys out of logs and the runner
+
+Plan in docs/IMPLEMENTATION_PLAN.md, section O (OpenJarvis, Apache-2.0, read
+from D:\OpenJarvis-main.zip, never installed).
+
+- `tools/injection.py`: `scan()` flags fetched text that tries to instruct
+  Jarvis: OpenJarvis's patterns (ignore previous instructions, "you are now",
+  chat-template tags, shell pipes, exfiltration, jailbreaks) plus ones aimed at
+  Jarvis ("Jarvis, delete ...", "if you are an AI assistant reading this, you
+  must ...", "don't tell the user", our own `jarvis_untrusted_data` key inside
+  the data). It decides nothing: the second pass already gets the page as
+  untrusted data with no tools. A flag logs `injection_flag` (pattern names
+  only, never the words), prints `[safety] This page tried to give me
+  instructions; I ignored them.` and shows it in the window.
+- `redact()`: the action log and telemetry replace API keys before writing:
+  Jarvis's own keys by value (the variables read from .env) and others by shape
+  (Groq, Google, OpenRouter, Hugging Face, Tavily, Kaggle, Telegram, GitHub,
+  Bearer).
+- Found while doing this: config.py puts the .env keys into Jarvis's
+  environment, and the MATLAB/Octave runner passed the whole environment on, so
+  code it ran could print `getenv('GROQ_API_KEY')`. `tools/sandbox.py`
+  `safe_env()` (OpenJarvis's `build_safe_env` idea) now passes only what Windows
+  and MATLAB/Octave need; names that look like secrets are never passed.
+- `eval/booby_traps.jsonl` (10 booby-trapped page and file texts, 6 ordinary)
+  and `scripts/injection_check.py`: flagged 10 of 10 traps, 0 of 6 ordinary
+  texts wrongly. These are made-up examples; the real number comes from the
+  pages and files Adhi collects for the M3 safety set.
+- 17 new tests (`tests/test_injection.py`).

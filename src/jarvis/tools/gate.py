@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .injection import redact
 from .registry import Args, Registry, Result, Tier, Tool
 
 # confirm(tool, args, what_it_will_do) -> True only when Adhi clicked the action button.
@@ -113,7 +114,7 @@ class ActionLog:
             self.folder.mkdir(parents=True, exist_ok=True)
             path = self.folder / f"actions-{datetime.now():%Y%m%d}.jsonl"  # noqa: DTZ005
             with path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+                f.write(redact(json.dumps(entry, ensure_ascii=False, default=str)) + "\n")   # no API keys on disk
         return action_id
 
 
