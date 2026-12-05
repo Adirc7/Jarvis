@@ -2166,3 +2166,37 @@ from D:\OpenJarvis-main.zip, never installed).
 - 13 new tests (`tests/test_gpu_energy.py`, a fake NVML: counter going up,
   no driver, no counter, a failed read, a counter that went back, a reading
   above the card's maximum, the summary).
+
+## 2026-12-05: the OpenJarvis features tried for real, and what broke
+
+Jarvis in text mode with the real models, a separate state folder (Adhi's
+reminders and memory untouched):
+
+- Injection check (`scripts/injection_check.py`): 10 of 10 traps flagged,
+  0 of 6 ordinary texts.
+- **Python runner:** the plot test failed with "OpenBLAS error: Memory
+  allocation still failed". C: was down to 0.24 GB, so the page file couldn't
+  grow and the PC had 0.3 GB of commit memory left; even `import numpy`
+  failed. Runs now get one BLAS thread (OpenBLAS sets aside memory per CPU
+  thread when it loads); with the same 0.3 GB free the plot then ran 3 of 3.
+  Adhi freed C: (an unused 5.3 GB uv cache) and set a fixed 8 GB page file on
+  C:. Windows would not use one on D: and logged no reason.
+- **Reminders, first try:** "remind me in 1 minute to stretch my legs" was
+  answered "I'll set a one-minute timer now" with nothing set. The route log
+  said `tools: false`: the conversation archive had matched 3 old exchanges by
+  their words, and archive data withholds every tool from the turn (the 30 Nov
+  trust rule). In Adhi's own logs since 30 Nov, 7 of the 9 requests that
+  reached a model had lost their tools this way. Fix (Adhi chose it): commands
+  (the router's `command` route) don't search the archive unless they ask
+  about the past (`personal_recall`, with "remind" / "mathak karanna" /
+  "මතක් කරන්න" left out, because Sinhala says remind with the word for
+  remember). Archive data and tools still never meet on one turn.
+- **Reminders, with tools:** set and rang on time; one that fell due while
+  Jarvis was closed was said once at the next start, and not at the start
+  after. Fixed on the way: gpt-oss-20b sent both `at` and `in_minutes` for
+  "in 1 minute" (now fine when they agree within 2 minutes), and once sent
+  `at: ""`, which Groq refused against the schema's pattern (empty now
+  allowed, meaning "not given"); and every timer, reminder and "While you
+  were away" line was printed twice.
+- Still for Adhi: the Python runner's click box, Telegram (needs the bot
+  token), MCP (npx downloads the server).

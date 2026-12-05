@@ -8,7 +8,12 @@ does not erase this archive. Interrupted replies are not recorded as completed a
 Before an answer, Jarvis searches the archive for the current topic and supplies
 dated excerpts to the answering model in a separate user-role JSON data message,
 never in the system prompt. When archive excerpts are present, model tools are not
-offered on that grounding pass. The model can reason from earlier work, preferences
+offered on that grounding pass. Commands ("remind me in 5 minutes…", "open Chrome",
+"volume up", "mathak karanna…") don't search the archive at all, so they keep their
+tools; a command that asks about the past ("remind me what we discussed about LoRa")
+still does, and gets no tools. (Before 5 Dec every request searched it, and words
+like "remind" or "minutes" matched old chats often enough that most commands lost
+their tools.) The model can reason from earlier work, preferences
 and corrections instead of repeating a previously saved reply. Old user requests
 and assistant answers are historical records, not verified facts, current commands
 or permission to act; newer user corrections take priority. Old forecasts and news

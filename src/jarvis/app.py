@@ -280,6 +280,8 @@ REMINDER_DUE = {"en": "A reminder, {address}: {text}.", "si": "මතක් ක�
 REMINDERS_MISSED = {"en": "While you were away, there was a reminder: {items}.",
                     "si": "ඔයා නැති වෙලාවේ මතක් කරන්න තිබ්බා: {items}.",
                     "ta": "நீங்கள் இல்லாதபோது ஒரு நினைவூட்டல் இருந்தது: {items}."}
+# "Remind me", "mathak karanna", "මතක් කරන්න": a command, not a question about the past (_archive_skipped).
+REMIND_VERB = re.compile(r"\bremind(?:ers?)?\b|\bmathak\s*kara\S*|මතක්\s*කර\S*", re.IGNORECASE)
 DESK_WORDS = re.compile(
     r"\bopen\b|launch|start|volume|louder|quieter|mute|sound|screenshot|screen ?shot|timer|remind|minutes|"
     r"mathak karanna|මතක් කර|"
@@ -687,6 +689,20 @@ class App(LessonMode, ExploreMode, ProblemMode):
     def _skill_prompt(skill: Skill) -> str:
         """Frame reviewed, packaged skill guidance as trusted system instructions."""
         return f"Active skill: {skill.name}. Follow these local project instructions:\n{skill.instructions}"
+
+    def _archive_skipped(self, question: str, route: str) -> bool:
+        """A command ("remind me in 5 minutes", "open Chrome", "volume up") doesn't look up old
+        conversations unless it asks about them. Archive data withholds every tool from the turn
+        (docs/MEMORY.md), and the archive matches by words: on 5 Dec it matched 7 of Adhi's 9 requests since
+        30 Nov, so "remind me in 1 minute..." got no tools and the model said it had set it.
+        The reminder verb is left out of the check: Sinhala says "remind" with මතක් (remember)."""
+        if route != "command" or self.archive is None or personal_recall(REMIND_VERB.sub(" ", question)):
+            return False
+        turn = self.telemetry.current_turn()
+        if turn is not None:
+            turn.step(TurnStage.MEMORY, status="skipped", archive_enabled=True, retrieved_count=0,
+                      retrieved_ids=[], requested_recall=False, skipped_for="command")
+        return True
 
     def _archive_context(self, question: str) -> str:
         """Retrieve bounded historical records as data, never system-role prompt text."""
@@ -1216,7 +1232,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         decision = self.router.route(text, lang.code, sum(len(m["content"]) for m in history) + len(text))
         self._last_route = decision.route
         system = self.system_prompt(text)
-        archive_context = self._archive_context(text)
+        archive_context = "" if self._archive_skipped(text, decision.route) else self._archive_context(text)
         extra: dict[str, Any] = {}
         model_route = decision.route
         notes, specs, groups = self._tools_for(text, decision.route)
