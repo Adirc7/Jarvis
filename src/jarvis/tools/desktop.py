@@ -414,9 +414,10 @@ class DesktopTools:
             Tool("set_reminder", "Remind the user of something at a time, even after Jarvis or the PC restarts "
                  "(for 'in N minutes' with nothing to remember, use set_timer). Give `at` as 24-hour HH:MM and "
                  "`day` the way the user said it (today, tomorrow, friday, 20 December); don't work out the "
-                 "date yourself. Or give in_minutes instead of at.",
+                 "date yourself. For 'in N minutes/hours' give only in_minutes and leave at and day out.",
+                 # Empty allowed: gpt-oss-20b sent at "" (5 Dec) and Groq refused the whole call.
                  obj({"text": {"type": "string", "minLength": 1, "maxLength": 200},
-                      "at": {"type": "string", "pattern": r"([01]?\d|2[0-3]):[0-5]\d"},
+                      "at": {"type": "string", "pattern": r"^(([01]?\d|2[0-3]):[0-5]\d)?$"},
                       "day": {"type": "string", "maxLength": 30},
                       "in_minutes": {"type": "number", "minimum": 1, "maximum": 527040}}, ["text"]),
                  Tier.DO_AND_LOG, self._set_reminder, verify=self._reminder_kept, undo=self._unset_reminder,

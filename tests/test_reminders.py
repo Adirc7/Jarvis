@@ -41,6 +41,10 @@ class Clock:
     ({"at": "18:00", "day": "1 January"}, datetime(2027, 1, 1, 18, 0)),     # next year's
     ({"at": "18:00", "day": "2026-12-25"}, datetime(2026, 12, 25, 18, 0)),
     ({"in_minutes": 90}, datetime(2026, 12, 3, 11, 0)),
+    # What gpt-oss-20b sent for "in 1 minute" (5 Dec): the time too, which agrees, or "" for it.
+    ({"at": "09:35", "day": "today", "in_minutes": 5}, datetime(2026, 12, 3, 9, 35)),
+    ({"at": "09:30", "day": "today", "in_minutes": 1}, datetime(2026, 12, 3, 9, 31)),   # "now" rounded down
+    ({"at": "", "in_minutes": 5}, datetime(2026, 12, 3, 9, 35)),
 ])  # noqa: DTZ001
 def test_the_day_is_worked_out_in_code_not_by_the_model(args, due):
     assert resolve_due(THU, **args) == due
@@ -52,8 +56,9 @@ def test_the_day_is_worked_out_in_code_not_by_the_model(args, due):
     ({"in_minutes": 60 * 24 * 400}, "reminder_too_far"),
     ({"at": "5pm"}, "reminder_bad_time"),
     ({"at": "17:00", "day": "someday"}, "reminder_bad_time"),
-    ({"at": "17:00", "in_minutes": 5}, "reminder_bad_time"),
+    ({"at": "17:00", "in_minutes": 5}, "reminder_bad_time"),     # they disagree
     ({}, "reminder_bad_time"),
+    ({"at": "  "}, "reminder_bad_time"),
 ])
 def test_times_that_cant_be_used_are_refused(args, key):
     with pytest.raises(BadTime) as caught:
@@ -183,6 +188,13 @@ def test_a_past_time_or_a_bad_time_is_refused(tmp_path):
     assert past.status == "failed" and "already passed" in past.text and store.pending() == []
     assert words_for(past, "si") == "ඒ වෙලාව දැනටමත් පහු වෙලා."
     assert tools.call("set_reminder", {"text": "x", "at": "5pm"}).status == "refused"    # the schema's pattern
+    assert tools.call("set_reminder", {"text": "x", "at": "25:00"}).status == "refused"
+
+
+def test_an_empty_time_from_the_model_passes_the_schema(tmp_path):
+    tools, store = desk(tmp_path)
+    out = tools.call("set_reminder", {"text": "drink water", "at": "", "day": "", "in_minutes": 2})
+    assert out.status == "done" and [r.due for r in store.pending()] == [datetime(2026, 12, 3, 9, 32)]  # noqa: DTZ001
 
 
 def test_list_and_cancel_by_words_and_undo_the_cancel(tmp_path):
@@ -244,7 +256,7 @@ async def test_missed_reminders_are_said_at_the_start_and_then_forgotten(setting
         await app._reminders_at_start()
     finally:
         app.reminders.stop()
-    said = {line.strip() for line in out if "While you were away" in line}   # printed, and the text sink's copy
+    said = [line.strip() for line in out if "While you were away" in line]   # once (5 Dec: it was printed twice)
     assert len(said) == 1 and "call Amma (yesterday at" in said.pop()
 
     again = []

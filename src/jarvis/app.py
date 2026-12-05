@@ -2254,7 +2254,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         reminders.start()
 
     async def _say_now(self, words: str) -> None:
-        self.out(f"\nJarvis: {words}")
+        self.out("")         # off the "You:" prompt; the sink prints "Jarvis: ..." (5 Dec: printed twice)
         await self.sink.say(words, self.lang.current, self.state.token())
 
     async def _tool_reply(self, text: str, tool, turn: Turn, token: CancelToken, *, trace: bool = True) -> str:

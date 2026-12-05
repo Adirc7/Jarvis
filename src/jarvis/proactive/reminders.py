@@ -85,6 +85,18 @@ def resolve_due(now: datetime, *, at: str | None = None, day: str | None = None,
     or "YYYY-MM-DD" (without a day, a time already past today means tomorrow); or in_minutes
     on its own. BadTime says what's wrong.
     """
+    if at is not None and not str(at).strip():
+        at = None                                   # a model's "" means "not given"
+    if at is not None and in_minutes is not None:
+        # 5 Dec: for "in 1 minute" gpt-oss-20b sent at "21:13", day "today" and in_minutes 1. Fine when
+        # they agree (within 2 minutes; `at` may be the current minute), and in_minutes is what was said.
+        try:
+            by_clock = resolve_due(now - timedelta(minutes=2), at=at, day=day)
+        except BadTime:
+            by_clock = None
+        if by_clock is None or abs(by_clock - (now + timedelta(minutes=float(in_minutes)))) > timedelta(minutes=2):
+            raise BadTime("reminder_bad_time", "the time and the number of minutes don't agree; give one of them")
+        at = None
     if (at is None) == (in_minutes is None):
         raise BadTime("reminder_bad_time", "give either a time (at) or a number of minutes (in_minutes)")
     if in_minutes is not None:
