@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-PERSONAL_RECALL = re.compile(
+_LOOK_BACK = (
     r"\b(?:remember|recall)\s+(?:me|my|our|what|when|that we|the (?:chat|conversation))\b|"
     r"\b(?:our|my|those|these|the)\s+(?:chats?|conversations?)\b|"
     r"\b(?:previous|past|earlier|old|last)\s+(?:chats?|conversations?|sessions?)\b|"
@@ -25,13 +25,17 @@ PERSONAL_RECALL = re.compile(
     r"\b(?:do|can|could)\s+you\s+(?:remember|recall)\b|"
     r"\blearn\w*\s+from\s+(?:our|my|those|these|the)\b.{0,80}\b(?:conversations?|chats?|sessions?)\b|"
     r"\b(?:remember that|my name is|call me|i prefer|i study|i live|i work)\b|"
-    r"\b(?:what|when|where|which|who|how)\b.{0,50}\b(?:my|our)\b|"
     r"\b(?:ape|api|mama|mata|mage)\b.{0,100}\b(?:katha|mathak|kalin|kiw\w*|kiyapu)\b|"
     r"\b(?:kalin|issella|giya)\b.{0,80}\b(?:katha|chat|conversation)\b|"
     r"(?:අපි|මම|මගේ|අපේ|මට|ඔයා).{0,100}(?:මතක|කතා කළ|කතාකළ|කිව්|කියපු|කලින්|ඉගෙන)|"
-    r"(?:කලින්|පෙර|පරණ|ගිය|පසුගිය).{0,80}(?:කතා|චැට්|සංවාද)|මතක\s+(?:තියා|තියෙන)",
-    re.IGNORECASE,
+    r"(?:කලින්|පෙර|පරණ|ගිය|පසුගිය).{0,80}(?:කතා|චැට්|සංවාද)|මතක\s+(?:තියා|තියෙන)"
 )
+_WH_MY = r"\b(?:what|when|where|which|who|how)\b.{0,50}\b(?:my|our)\b"
+PERSONAL_RECALL = re.compile(_LOOK_BACK + "|" + _WH_MY, re.IGNORECASE)
+# For a request that needs a tool (app.py, _archive_skipped): "what ... my" also matches questions
+# about now ("what's the weather in my town?", "where is my report?"), so only a real look back
+# counts, and "did we" ("which sensors did we choose?").
+LOOKS_BACK = re.compile(_LOOK_BACK + r"|\bdid\s+we\b", re.IGNORECASE)
 MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
@@ -52,6 +56,11 @@ STOP = set("a an the i me my our we you your it is are was were do did does have
 
 def personal_recall(question: str) -> bool:
     return bool(PERSONAL_RECALL.search(question[:4000]))
+
+
+def looks_back(question: str) -> bool:
+    """Asks about earlier conversations, not just about something of Adhi's ("my town", "my report")."""
+    return bool(LOOKS_BACK.search(question[:4000]))
 
 
 @dataclass(frozen=True)

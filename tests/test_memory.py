@@ -151,7 +151,7 @@ async def test_archived_prompt_injection_is_user_data_and_cannot_gain_model_tool
     client.chat.completions.create = capture
     fake_tool = {"type": "function", "function": {"name": "delete_file",
                  "description": "test only", "parameters": {"type": "object", "properties": {}}}}
-    app._tools_for = lambda _text, _route: ("\nTools are available.", [fake_tool], {"desktop"})
+    app._tools_for = lambda _text, _route: ("\nTools are available.", [fake_tool], set())
 
     question = "What did my project record say?"
     await app.handle_text(question)
@@ -191,18 +191,66 @@ async def test_a_command_skips_the_archive_and_keeps_its_tools(settings):
     assert not any("jarvis_untrusted_data" in m["content"] for m in client.last_messages if m["role"] == "user")
 
 
-@pytest.mark.parametrize(("text", "route", "skipped"), [
-    ("remind me in 5 minutes to call Amma", "command", True),
-    ("mata mathak karanna heta 5ta ammata call karanna", "command", True),
-    ("මට හෙට 5ට අම්මට කෝල් කරන්න මතක් කරන්න", "command", True),     # මතක් here is "remind"
-    ("open Chrome", "command", True),
-    ("remind me what we discussed about LoRa", "command", False),       # asks about the past
-    ("do you remember what I said about my capstone?", "command", False),
-    ("what did we decide for my capstone?", "general", False),          # not a command: as before
+async def test_a_search_question_that_matches_an_old_chat_keeps_its_tools(settings):
+    app, client, _ = _app(settings, ["Searching."])
+    app.archive.add("what LoRa gateway should I buy?", "A solar-powered one suits the farm.",
+                    when=datetime(2026, 11, 20, 9))
+    question = "search for LoRa gateway prices"
+    assert app.archive.prompt_context(question)[0]                  # it would have matched
+    passed = {}
+    create = client.create
+
+    async def capture(model, messages, stream=False, **kwargs):
+        passed.update(kwargs)
+        return await create(model, messages, stream=stream, **kwargs)
+
+    client.chat.completions.create = capture
+    fake_tool = {"type": "function", "function": {"name": "search_web",
+                 "description": "test only", "parameters": {"type": "object", "properties": {}}}}
+    app._tools_for = lambda _text, _route: ("\nTools are available.", [fake_tool], set())
+
+    await app.handle_text(question)
+
+    assert [t["function"]["name"] for t in passed["tools"]] == ["search_web"]
+    assert not any("jarvis_untrusted_data" in m["content"] for m in client.last_messages if m["role"] == "user")
+
+
+EXPLAIN = {"research", "visual", "maths"}            # what the teach route gets for "what is", "explain"
+
+
+@pytest.mark.parametrize(("text", "route", "groups", "skipped"), [
+    # commands
+    ("remind me in 5 minutes to call Amma", "command", set(), True),
+    ("mata mathak karanna heta 5ta ammata call karanna", "command", set(), True),
+    ("මට හෙට 5ට අම්මට කෝල් කරන්න මතක් කරන්න", "command", set(), True),     # මතක් here is "remind"
+    ("open Chrome", "command", set(), True),
+    ("where is my capstone report?", "command", {"files"}, True),       # "my", but not the past
+    ("remind me what we discussed about LoRa", "command", set(), False),   # asks about the past
+    ("do you remember what I said about my capstone?", "command", set(), False),
+    # questions that need a tool
+    ("search for LoRa gateway prices", "general", set(), True),
+    ("any news about the floods in Kandy?", "general", {"news", "weather"}, True),
+    ("what's the weather in my town tomorrow?", "general", {"weather"}, True),
+    ("solve x^2 - 5x + 6 = 0", "maths", {"maths", "problem"}, True),
+    ("plot sin x with python", "code", {"python"}, True),
+    ("explain how to differentiate x^2", "teach", EXPLAIN, True),        # maths words: the board
+    # the past, or ordinary chat and explanations: the archive, as before
+    ("what did we decide for my capstone?", "general", set(), False),
+    ("which gateway did we find for the farm?", "general", set(), False),  # "find", but "did we"
+    ("what news did we talk about yesterday?", "general", {"news"}, False),
+    ("what is LoRa?", "teach", EXPLAIN, False),
+    ("tell me about photosynthesis", "teach", EXPLAIN, False),
+    ("I think my capstone is going well", "talk", set(), False),
 ])
-def test_which_requests_skip_the_archive(settings, text, route, skipped):
+def test_which_requests_skip_the_archive(settings, text, route, groups, skipped):
     app, _, _ = _app(settings)
-    assert app._archive_skipped(text, route) is skipped
+    assert app._archive_skipped(text, route, groups, True) is skipped
+
+
+def test_nothing_skips_the_archive_when_no_tools_are_offered(settings):
+    app, _, _ = _app(settings)
+    assert app._archive_skipped("search for LoRa gateway prices", "general", set(), False) is False
+    assert app._archive_skipped("open Chrome", "command", set(), False) is False
 
 
 async def test_archive_boundary_is_preserved_during_a_grounded_second_pass(settings):

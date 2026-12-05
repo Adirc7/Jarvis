@@ -62,7 +62,7 @@ from .explore_mode import ExploreMode
 from .lesson_mode import LESSON_SPEC, OFFER_NOTE, LessonMode, lesson_action
 from .problem_mode import HAS_NUMBER, NOT_HERE, SOLVE_NOTE, SOLVE_SPEC, SOLVE_WORDS, ProblemMode
 from .memory import Memory, detect_fact, detect_name, detect_preference
-from .memory.archive import ConversationArchive, personal_recall
+from .memory.archive import ConversationArchive, looks_back, personal_recall
 from .persona import Persona
 from .runtime.context import TurnStage
 from .said import said, unavailable
@@ -282,6 +282,9 @@ REMINDERS_MISSED = {"en": "While you were away, there was a reminder: {items}.",
                     "ta": "நீங்கள் இல்லாதபோது ஒரு நினைவூட்டல் இருந்தது: {items}."}
 # "Remind me", "mathak karanna", "මතක් කරන්න": a command, not a question about the past (_archive_skipped).
 REMIND_VERB = re.compile(r"\bremind(?:ers?)?\b|\bmathak\s*kara\S*|මතක්\s*කර\S*", re.IGNORECASE)
+# Tool groups that come with any explanation ("what is" picks look_up; the lesson board): offered in
+# case, so they don't make a request skip the archive (_archive_skipped).
+IN_CASE_GROUPS = frozenset({"research", "visual"})
 DESK_WORDS = re.compile(
     r"\bopen\b|launch|start|volume|louder|quieter|mute|sound|screenshot|screen ?shot|timer|remind|minutes|"
     r"mathak karanna|මතක් කර|"
@@ -690,18 +693,36 @@ class App(LessonMode, ExploreMode, ProblemMode):
         """Frame reviewed, packaged skill guidance as trusted system instructions."""
         return f"Active skill: {skill.name}. Follow these local project instructions:\n{skill.instructions}"
 
-    def _archive_skipped(self, question: str, route: str) -> bool:
-        """A command ("remind me in 5 minutes", "open Chrome", "volume up") doesn't look up old
-        conversations unless it asks about them. Archive data withholds every tool from the turn
-        (docs/MEMORY.md), and the archive matches by words: on 5 Dec it matched 7 of Adhi's 9 requests since
-        30 Nov, so "remind me in 1 minute..." got no tools and the model said it had set it.
-        The reminder verb is left out of the check: Sinhala says "remind" with මතක් (remember)."""
-        if route != "command" or self.archive is None or personal_recall(REMIND_VERB.sub(" ", question)):
+    def _archive_skipped(self, question: str, route: str, groups: set[str], offers_tools: bool) -> bool:
+        """Leave the old conversations out when the request needs a tool and doesn't ask about the past.
+
+        Archive data withholds every tool from the turn (docs/MEMORY.md), and the archive matches
+        by words: on 5 Dec it matched 7 of Adhi's 9 requests since 30 Nov, so "remind me in 1
+        minute..." got no tools and the model said it had set it. A request needs a tool when it
+        is a command ("open Chrome", "volume up"), its words or route picked a tool group (news,
+        weather, a sum, Python...), or it has web or PC words ("search", "play", "screenshot").
+        Tools offered only in case don't count, so ordinary chat and explanations still get their
+        long-term memory: the web and PC tools ([tools] model_tools = "smart" offers them every
+        time), look_up (any "what is" or "explain") and the lesson board and maths tools the teach
+        route adds without maths words.
+        Asking about the past means a real look back (looks_back: "what did we discuss", "do you
+        remember"), not just "my" ("what's the weather in my town?"). The reminder verb is left out
+        of that check: Sinhala says "remind" with මතක් (remember)."""
+        if self.archive is None or not offers_tools or looks_back(REMIND_VERB.sub(" ", question)):
+            return False
+        wanted = groups - IN_CASE_GROUPS
+        if route == "teach" and not GROUP_WORDS["maths"].search(question):
+            wanted.discard("maths")
+        if route == "command":
+            why = "command"
+        elif wanted or TOOL_WORDS.search(question) or DESK_WORDS.search(question):
+            why = "tools"
+        else:
             return False
         turn = self.telemetry.current_turn()
         if turn is not None:
             turn.step(TurnStage.MEMORY, status="skipped", archive_enabled=True, retrieved_count=0,
-                      retrieved_ids=[], requested_recall=False, skipped_for="command")
+                      retrieved_ids=[], requested_recall=False, skipped_for=why)
         return True
 
     def _archive_context(self, question: str) -> str:
@@ -1232,7 +1253,6 @@ class App(LessonMode, ExploreMode, ProblemMode):
         decision = self.router.route(text, lang.code, sum(len(m["content"]) for m in history) + len(text))
         self._last_route = decision.route
         system = self.system_prompt(text)
-        archive_context = "" if self._archive_skipped(text, decision.route) else self._archive_context(text)
         extra: dict[str, Any] = {}
         model_route = decision.route
         notes, specs, groups = self._tools_for(text, decision.route)
@@ -1243,6 +1263,9 @@ class App(LessonMode, ExploreMode, ProblemMode):
             notes, specs, groups = self._restrict_skill_tools(notes, specs, groups, active_skill)
             self.telemetry.log("skill_selected", name=active_skill.name, reason=skill_decision.reason,
                                confidence=skill_decision.confidence)
+        # After the tools: archive data withholds them all, so a request that needs one skips it.
+        archive_context = ("" if self._archive_skipped(text, decision.route, groups, bool(specs))
+                           else self._archive_context(text))
         offered_tool_names: frozenset[str] = frozenset()
         if specs and not archive_context:
             # The fixed rules missed it, but it may still be a YouTube/Bing request

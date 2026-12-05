@@ -2200,3 +2200,19 @@ reminders and memory untouched):
   were away" line was printed twice.
 - Still for Adhi: the Python runner's click box, Telegram (needs the bot
   token), MCP (npx downloads the server).
+
+## 2026-12-06: questions that need a tool keep it too
+
+The 5 Dec fix covered commands only; a question that needs a tool still lost
+it when the archive matched ("what's the weather forecast for Moscow
+tomorrow?" matched a 4 Nov chat about the Moscow forecast). Now a request
+skips the archive when it needs a tool: a command, web or PC words, or a tool
+group picked by its words (news, weather, maths, Python, MATLAB, files). Not
+the groups every explanation gets in case (look_up for "what is", the lesson
+board), so "what is LoRa?" keeps its memory. "Asks about the past" is now
+`looks_back`: `personal_recall` without its "what/where ... my" line, which
+also caught "what's the weather in my town?" and "where is my report?", plus
+"did we". Tried with the real archive (268 exchanges): the Moscow forecast
+got the weather tool; "what did we talk about the rain in Moscow?" and
+"explain how a car radiator works" used the archive (4 records). "Explain how
+a car's differential works" skipped it: "differential" is a maths word.
