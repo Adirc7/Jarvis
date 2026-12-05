@@ -2216,3 +2216,12 @@ also caught "what's the weather in my town?" and "where is my report?", plus
 got the weather tool; "what did we talk about the rain in Moscow?" and
 "explain how a car radiator works" used the archive (4 records). "Explain how
 a car's differential works" skipped it: "differential" is a maths word.
+
+**Weather, "tomorrow" in another time zone.** In that same test, just after
+01:00 on Sunday 6 Dec here, the Moscow answer began "tomorrow (Saturday,
+5 Dec)" with Saturday's figures. In Moscow it was still Saturday (about 22:30),
+the forecast's first line was Sat 05 Dec, its fetch time was 5 Dec in UTC,
+and nothing said which line was today there. The forecast now gives the
+local time there and labels the lines "Today there" and "Tomorrow there"
+(Open-Meteo's `utc_offset_seconds`). Asked again: "Tomorrow in Moscow
+(Sun 06 Dec)", with Sunday's figures.
