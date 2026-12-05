@@ -1,6 +1,7 @@
 """Moving Jarvis to a new PC: the carry file, bringing it in, and knowing which computer this is."""
 
 import json
+import uuid
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -126,6 +127,37 @@ def test_jarvis_knows_which_pc_he_is_on_and_where_he_came_from(tmp_path):
     assert Machines.load(tmp_path / "missing.json").known == {}
     (tmp_path / "broken.json").write_text("{not json")
     assert Machines.load(tmp_path / "broken.json").known == {}
+
+
+def test_a_pc_is_known_by_the_systems_own_id_not_the_network_card(monkeypatch):
+    assert machine_id("ASUS-TUF", system_id="guid-1") == machine_id("asus-tuf", system_id="GUID-1")
+    assert machine_id("ASUS-TUF", system_id="guid-1") != machine_id("ASUS-TUF", system_id="guid-2")
+    assert machine_id("ASUS-TUF", system_id="") == machine_id("ASUS-TUF", uuid.getnode())   # no system id
+    # Windows reports another card from one start to the next: the id stays the same.
+    monkeypatch.setattr("jarvis.machines._system_id", lambda: "guid-1")
+    for card in (0x50BBB539DBCA, 0x50BBB539DBCB, 0x00155D4D886E):
+        monkeypatch.setattr(uuid, "getnode", lambda card=card: card)
+        assert machine_id("ASUS-TUF") == machine_id("ASUS-TUF", system_id="guid-1")
+
+
+def test_the_same_laptop_under_older_ids_is_not_a_new_computer(tmp_path):
+    # 6 Dec: Adhi's laptop had 5 ids in machines.json (one per network card Windows reported).
+    pcs = Machines.load(tmp_path / "machines.json")
+    cpu = "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel"
+    for i, first in enumerate(("2026-10-30T11:00:08", "2026-11-04T13:31:17", "2026-11-12T16:22:32")):
+        pcs.known[f"old{i}"] = Machine(f"old{i}", "DESKTOP-F5TJ90P", cpu=cpu, cores=12, ram_gb=15.6,
+                                       gpu="RTX 4050", first_seen=first)
+    pcs.known["lab"] = Machine("lab", "LAB-PC-07", cpu=cpu, cores=12, first_seen="2026-11-20T09:00:00")
+    pcs.current = "old2"
+    now = Machine(machine_id("DESKTOP-F5TJ90P", system_id="guid"), "DESKTOP-F5TJ90P", cpu=cpu, cores=12,
+                  ram_gb=15.6, gpu="")                                  # nvidia-smi didn't answer this time
+    _, before = pcs.see(now, datetime(2026, 12, 6, 2, 0))
+    assert before is None                                               # no "New computer, sir"
+    assert set(pcs.known) == {now.id, "lab"} and pcs.current == now.id  # the old ids become one
+    assert pcs.known[now.id].first_seen == "2026-10-30T11:00:08"
+    # Another computer is still another computer, even with the same processor.
+    _, before = pcs.see(Machine("lab", "LAB-PC-07", cpu=cpu, cores=12), datetime(2026, 12, 7, 9, 0))
+    assert before.name == "DESKTOP-F5TJ90P"
 
 
 async def test_on_a_new_pc_jarvis_says_so(settings, monkeypatch, tmp_path):

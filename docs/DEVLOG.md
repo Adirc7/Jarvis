@@ -2225,3 +2225,21 @@ and nothing said which line was today there. The forecast now gives the
 local time there and labels the lines "Today there" and "Tomorrow there"
 (Open-Meteo's `utc_offset_seconds`). Asked again: "Tomorrow in Moscow
 (Sun 06 Dec)", with Sunday's figures.
+
+**"New computer, sir", on the same laptop.** Starting Jarvis for the PR #3
+checks, he said "New computer, sir: DESKTOP-F5TJ90P, moved from
+DESKTOP-F5TJ90P". `machines.py` (30 Oct) knew a PC by its name and "the"
+network card (`uuid.getnode()`), but this laptop has Wi-Fi, Ethernet,
+Bluetooth, two Wi-Fi Direct and the WSL and VirtualBox virtual cards, and
+Windows reports whichever it picks. `machines.json` held the laptop 5 times,
+and the logs show the false greeting 5 times (4 Nov, 12 Nov, 4 Dec twice,
+6 Dec). The id now comes from Windows' own `MachineGuid` (Linux: machine-id;
+the card only without one), and the same name, processor and core count
+count as the same PC, so the old ids merge into one entry, seen since 30 Oct.
+On a copy of the real file: 5 entries became 1, with no greeting.
+
+The two starts that night also crashed: not Jarvis's code, the laptop ran out
+of commit memory (17.8 of 23.6 GB in use with Jarvis closed; Windows' own
+`dwm.exe` stopped with "fatal memory exhaustion" in the same second the
+voice failed with "bad allocation", and the second start crashed in torch's
+`c10.dll`).
