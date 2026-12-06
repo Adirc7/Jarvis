@@ -50,7 +50,7 @@ review**, or **you run**.
 | M7 | Visualise, Data, Research and News skills; Telegram | together | News (with the map) and Research built 30 Oct; Visualise, Data, Telegram later |
 | M8 | Gestures (Phase 3), then the evaluation and report (Phase 8) | **you** | palm to pause built 25 Oct; scripts/evaluate_all.py writes docs/RESULTS.md; the report later |
 | R | Recording rounds, then our own Sinhala speech model (runs alongside) | **you** | round 1 ready; training planned |
-| O | Borrowed from OpenJarvis: injection flag, reminders, Telegram, MCP client, Python runner, energy per reply | Claude drafts, you review | started 4 Dec |
+| O | Borrowed from OpenJarvis: injection flag, reminders, Telegram, MCP client, Python runner, energy per reply | Claude drafts, you review | built 4-6 Dec (PR #3, merged 6 Dec); checked on the laptop: 10 of 10 booby-trapped files flagged, reminders after a restart, a Python plot; Telegram, MCP and the joules table wait for you |
 
 ---
 
