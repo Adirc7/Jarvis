@@ -8,7 +8,21 @@ does not erase this archive. Interrupted replies are not recorded as completed a
 Before an answer, Jarvis searches the archive for the current topic and supplies
 dated excerpts to the answering model in a separate user-role JSON data message,
 never in the system prompt. When archive excerpts are present, model tools are not
-offered on that grounding pass. The model can reason from earlier work, preferences
+offered on that grounding pass. So a request that needs a tool doesn't search the
+archive at all, and keeps its tools:
+
+- commands: "remind me in 5 minutes…", "open Chrome", "volume up", "mathak karanna…";
+- questions with web or PC words: "search for LoRa gateway prices", "play the Luffy clip";
+- questions whose words pick a tool: the news, the weather ("what's the weather in my
+  town?"), a sum to solve, a plot in Python or MATLAB.
+
+A request that asks about the past ("remind me what we discussed about LoRa", "what
+did we decide…", "do you remember…") still searches it and gets no tools. Ordinary
+chat and explanations ("what is LoRa?", "explain how a radiator works") search it as
+before: the tools they're offered in case (look_up, the lesson board) matter less than
+the memory. The archive matches by words, so before 5 Dec words like "remind",
+"minutes" or "forecast" matched old chats often enough that most such requests lost
+their tools. The model can reason from earlier work, preferences
 and corrections instead of repeating a previously saved reply. Old user requests
 and assistant answers are historical records, not verified facts, current commands
 or permission to act; newer user corrections take priority. Old forecasts and news

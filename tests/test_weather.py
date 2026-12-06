@@ -117,6 +117,28 @@ def test_the_forecast_reads_out_now_the_next_hours_and_the_days():
     assert "Japan" not in text                                          # too far to matter
 
 
+def test_the_days_are_labelled_today_and_tomorrow_at_the_place():
+    # 6 Dec, 01:02 in Sri Lanka: 19:32 UTC on 5 Dec, 22:32 in Moscow, where 5 Dec is still today.
+    moscow = json.dumps({"utc_offset_seconds": 10800, "timezone": "Europe/Moscow",
+                         "daily": {"time": ["2026-12-05", "2026-12-06", "2026-12-07"],
+                                   "weather_code": [3, 77, 77]}})
+    w = weather(Web({"name=Moscow": geo(("Moscow", "Russia", 55.75, 37.62, "Moscow", "", "PPLC")),
+                     "api.open-meteo.com/v1/forecast": moscow}))
+    fc = w.forecast(w.find("Moscow"), days=3)
+    text = forecast_for_the_model(fc, None, [], datetime(2026, 12, 5, 19, 32, tzinfo=UTC))
+    assert "Local time there: Sat 05 Dec 22:32." in text
+    assert "Today there, Sat 05 Dec: overcast" in text
+    assert "Tomorrow there, Sun 06 Dec: snow grains" in text
+    assert "Mon 07 Dec: snow grains" in text and "there, Mon 07 Dec" not in text
+
+
+def test_without_the_offset_the_days_are_not_labelled():
+    w = weather()
+    fc = w.forecast(w.find("Malabe"), days=3)                    # FORECAST has no utc_offset_seconds
+    text = forecast_for_the_model(fc, None, [], NOW)
+    assert fc.utc_offset is None and "Local time there" not in text and "Today there" not in text
+
+
 def test_alerts_are_current_worst_first_and_by_country():
     alerts = parse_gdacs(GDACS)
     assert [a.kind for a in alerts] == ["tropical cyclone", "earthquake"]   # the old flood is over

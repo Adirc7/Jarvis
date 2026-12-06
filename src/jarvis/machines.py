@@ -1,11 +1,12 @@
 """Which computer Jarvis is running on, and the ones he has run on before (state/machines.json).
 
     pcs = Machines.load(Path("state/machines.json"))
-    pc, new = pcs.see(this_machine())       # new: the first time on this computer
+    pc, before = pcs.see(this_machine())    # before: the computer he ran on last, if it was another one
     pcs.save()
 
-A computer is known by its name and network card (hashed, so the file holds
-no hardware address), with what Jarvis needs to know about it: its graphics
+A computer is known by its name and the system's own ID (Windows' MachineGuid,
+Linux's machine-id), hashed so the file holds neither, with what Jarvis needs
+to know about it: its graphics
 card and memory, which decide where Whisper and the voices run. The file
 travels with the rest of Jarvis's memory when you move to a new PC
 (carry.py), so on the new laptop he knows it's new, and where he came from.
@@ -82,10 +83,43 @@ def _gpu() -> tuple[str, int]:
         return "", 0
 
 
-def machine_id(name: str, node: int | None = None) -> str:
-    """Stable for one computer: its name and network card, hashed."""
-    node = uuid.getnode() if node is None else node
+def _system_id() -> str:
+    """The operating system's own ID for this computer: the same whichever network cards are on,
+    new when Windows is reinstalled or on another PC. "" if it can't be read."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+                return str(winreg.QueryValueEx(key, "MachineGuid")[0]).strip()
+        except (OSError, ImportError):
+            return ""
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            return Path(path).read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+    return ""
+
+
+def machine_id(name: str, node: int | None = None, system_id: str | None = None) -> str:
+    """Stable for one computer: its name and the system's ID, hashed; the network card only without one.
+
+    Until 6 Dec it was always the network card (uuid.getnode()), and Windows reports whichever of
+    a laptop's cards it picks: Adhi's has Wi-Fi, Ethernet, Bluetooth, two Wi-Fi Direct and the WSL and
+    VirtualBox virtual cards, so one laptop got five ids and five false "New computer, sir"."""
+    if node is None:
+        system_id = _system_id() if system_id is None else system_id
+        if system_id:
+            return hashlib.sha256(f"{name.lower()}|{system_id.lower()}".encode()).hexdigest()[:16]
+        node = uuid.getnode()
     return hashlib.sha256(f"{name.lower()}|{node:012x}".encode()).hexdigest()[:16]
+
+
+def same_pc(a: Machine, b: Machine) -> bool:
+    """The same computer under another id: the same name, processor and number of cores (not the
+    graphics card or memory: nvidia-smi can fail to answer, and memory can be added)."""
+    return a.name.lower() == b.name.lower() and a.cpu == b.cpu and a.cores == b.cores
 
 
 def this_machine() -> Machine:
@@ -116,8 +150,14 @@ class Machines:
         before if that was another one (None on the same computer, or the very first run)."""
         when = (now or datetime.now()).isoformat(timespec="seconds")  # noqa: DTZ005 - local, like the logs
         before = self.known.get(self.current) if self.current and self.current != machine.id else None
+        if before is not None and same_pc(before, machine):
+            before = None                        # the same computer under an older id
+        # Its older ids (see machine_id) become one entry, seen since the first of them.
+        twins = [k for k, m in self.known.items() if k != machine.id and same_pc(m, machine)]
+        firsts = [self.known.pop(k).first_seen for k in twins]
         old = self.known.get(machine.id)
-        machine.first_seen = old.first_seen if old else when
+        firsts = [f for f in [*firsts, old.first_seen if old else ""] if f]
+        machine.first_seen = min(firsts) if firsts else when
         machine.last_seen = when
         self.known[machine.id] = machine
         self.current = machine.id

@@ -136,14 +136,31 @@ def test_just_do_it_runs_without_asking(world):
     assert out.status == "done" and out.text == "open_app done" and asked == []
 
 
-def test_do_and_log_asks_when_the_turn_holds_outside_text_or_comes_from_the_phone(world):
+def test_do_and_log_asks_when_the_turn_holds_outside_text(world):
     gate, fake, asked, answer, allowed, *_ = world
     note = {"path": str(allowed / "a.txt"), "text": "hi"}
     assert gate.call("create_note", note).acted and asked == []
     answer["click"] = False
     assert gate.call("create_note", note, untrusted=True).status == "cancelled"
-    assert gate.call("create_note", note, remote=True).status == "cancelled"
-    assert len(asked) == 2 and len(fake.ran) == 1
+    assert len(asked) == 1 and len(fake.ran) == 1
+
+
+def test_from_the_phone_only_just_do_it_runs_and_the_box_never_opens(world):
+    """ROADMAP Phase 1.6: nobody is at the laptop to click, so the box isn't shown, even if a click would come."""
+    from jarvis.tools.gate import AT_THE_LAPTOP, REMOTE_TURN
+    gate, fake, asked, answer, allowed, *_ = world
+    answer["click"] = True
+    note = {"path": str(allowed / "a.txt"), "text": "hi"}
+    out = gate.call("create_note", note, remote=True)
+    assert out.status == "cancelled" and out.reasons == ["remote"] and out.text == AT_THE_LAPTOP
+    assert gate.call("delete_file", {"path": str(allowed / "old.txt")}, remote=True).status == "cancelled"
+    assert gate.call("open_app", '{"name": "chrome"}', remote=True).status == "done"
+    marked = REMOTE_TURN.set(True)                      # a Telegram turn: the caller needn't say remote=True
+    try:
+        assert gate.call("create_note", note).reasons == ["remote"]
+    finally:
+        REMOTE_TURN.reset(marked)
+    assert asked == [] and [name for name, _ in fake.ran] == ["open_app"]
 
 
 def test_ask_first_runs_only_after_a_trusted_click(world):

@@ -276,6 +276,62 @@ enabled = true
 # Keyword-only routes have no classifier confidence and use unambiguous routes.
 min_confidence = 0.6
 
+[reminders]
+# "Remind me at 5 to call Amma": kept in state/reminders.json, so they still ring
+# after a restart; one that fell due while Jarvis was closed is said once at the
+# next start ("While you were away..."). The set_reminder, list_reminders and
+# cancel_reminder tools (src/jarvis/proactive/reminders.py).
+enabled = true
+
+[telegram]
+# Text Jarvis from your phone (src/jarvis/channels/telegram.py). Off until you set it up:
+#   1. In Telegram, message @BotFather, send /newbot, and copy the token it gives you.
+#   2. Put it in .env as TELEGRAM_BOT_TOKEN=... (never in this file).
+#   3. Set enabled = true in config/settings.local.toml, start Jarvis and send the bot a
+#      message: the console prints your chat id. Put it in allowed_chat_ids, restart.
+# Other chats get no reply at all. From the phone only "just do it" tools run (open,
+# search, timers, reminders list...); anything that needs a click is refused, and the
+# laptop doesn't speak the replies. /status and /stop work from the phone.
+enabled = false
+allowed_chat_ids = []
+# Also send each reminder to the allowed chats when it rings.
+reminders = false
+
+[mcp]
+# Tools from MCP servers (src/jarvis/tools/mcp.py). Each server is a program Jarvis
+# starts and talks to; its tools are offered as mcp_<server>_<tool>, each through the
+# gate. A tool with no tier below is "ask first" (a click). What servers return is
+# treated like a web page: outside data, never instructions. Servers get no API keys
+# (variables that look like secrets are never passed), so for now use ones that need none.
+enabled = false
+timeout_s = 30
+# One server first: the official filesystem server, limited to Jarvis's folder (needs
+# Node, which is on the laptop; npx downloads the server the first time). To try it,
+# copy these lines without the # into config/settings.local.toml, put your user name
+# in the path, and set enabled = true there.
+# [mcp.servers.files]
+# command = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "C:/Users/<you>/Documents/Jarvis"]
+# [mcp.servers.files.tiers]
+# read_text_file = "just do it"
+# read_multiple_files = "just do it"
+# list_directory = "just do it"
+# directory_tree = "just do it"
+# search_files = "just do it"
+# get_file_info = "just do it"
+# list_allowed_directories = "just do it"
+# (write_file, edit_file, create_directory, move_file: not listed, so ask first)
+
+[python]
+# Python code the model writes for a calculation, a simulation or a plot
+# (src/jarvis/tools/python_runner.py). Every run asks first (a click); the code, its
+# output and figures go on the board. Code that imports anything outside a short list
+# (maths, numpy, scipy, sympy, matplotlib...) or touches files, the system or eval is
+# refused before you're asked. Honest limit: this stops accidents, not a determined
+# attacker, so it's off until you turn it on. Runs live in ~/Documents/Jarvis/python-runs.
+enabled = false
+# Seconds before a run is stopped.
+timeout_s = 30
+
 [matlab]
 # "auto": MATLAB if it's installed (C: or D:, newest release), else GNU Octave
 # (free, runs most MATLAB code); or "matlab" / "octave". path: the program file,
@@ -363,6 +419,12 @@ min_score = 0.85            # model score threshold, not a calibrated probabilit
 
 [telemetry]
 dir = "logs"
+# Log the joules the NVIDIA card used in each request (gpu.py, the driver's NVML counter;
+# about 1 ms per reading). Off, or no NVIDIA card: the column just stays empty.
+gpu_energy = true
+# A reading that averages more than this is logged as dropped, not counted: on the RTX 4050
+# Laptop the counter jumps to impossible values (up to 590 W) when the card wakes from sleep.
+gpu_max_watts = 150
 
 [llm]
 # Providers are tried in this order. A provider is skipped when its API key

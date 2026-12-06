@@ -114,6 +114,7 @@ class Forecast:
     now: dict = field(default_factory=dict)              # Open-Meteo's "current" block
     days: list[Day] = field(default_factory=list)
     next_hours: list[tuple[str, int, float]] = field(default_factory=list)   # (HH:MM, chance %, mm)
+    utc_offset: int | None = None                        # seconds; the days above are the place's own dates
 
 
 @dataclass
@@ -175,6 +176,9 @@ def _days(daily: dict) -> list[Day]:
 
 def parse_forecast(data: dict, place: Place) -> Forecast:
     fc = Forecast(place, data.get("current") or {}, _days(data.get("daily") or {}))
+    offset = data.get("utc_offset_seconds")
+    if isinstance(offset, int | float) and not isinstance(offset, bool):
+        fc.utc_offset = int(offset)
     hourly = data.get("hourly") or {}
     for t, chance, mm in zip(hourly.get("time") or [], hourly.get("precipitation_probability") or [],
                              hourly.get("precipitation") or [], strict=False):
@@ -356,10 +360,29 @@ def _n(value, unit: str = "", digits: int = 0) -> str:
     return "?" if value is None else f"{value:.{digits}f}{unit}"
 
 
+def local_time(fc: Forecast, fetched: datetime) -> datetime | None:
+    """The time at the place when the forecast was fetched (naive), or None without its offset."""
+    if fc.utc_offset is None:
+        return None
+    utc = fetched.astimezone(UTC) if fetched.tzinfo else fetched
+    return utc.replace(tzinfo=None) + timedelta(seconds=fc.utc_offset)
+
+
+RELATIVE_DAYS = {-1: "Yesterday there, ", 0: "Today there, ", 1: "Tomorrow there, "}
+
+
 def forecast_for_the_model(fc: Forecast, usual: Usual | None, alerts: list[Alert], fetched: datetime) -> str:
+    """The forecast as data for the model. The days are the place's own dates, labelled today and
+    tomorrow there: on 6 Dec just after 01:00 in Sri Lanka, Moscow's first day was still Sat 05 Dec
+    (about 22:30 there), the fetch time was 5 Dec in UTC, and "the forecast for Moscow tomorrow" was
+    answered with Saturday's line."""
     p = fc.place
+    there = local_time(fc, fetched)
     lines = [(f"Weather for {p.label()} ({p.lat:.2f}, {p.lon:.2f}), Open-Meteo forecast fetched "
               f"{fetched:%Y-%m-%d %H:%M} UTC (local dates):")]
+    if there is not None:
+        lines.append(f"Local time there: {there:%a %d %b %H:%M}. 'Today' and 'tomorrow' in a question about this "
+                     "place mean its own days, labelled below.")
     if p.kind.startswith("PCL"):
         lines.append("NOTE: this is one point near the middle of the country; weather differs across it. Say so, "
                      "and offer cities.")
@@ -380,7 +403,8 @@ def forecast_for_the_model(fc: Forecast, usual: Usual | None, alerts: list[Alert
             lines.append(f"Next 24 h: little rain expected (highest chance {max(h[1] for h in fc.next_hours)}%, "
                          f"{total:.1f} mm in all).")
     for d in fc.days:
-        lines.append(f"{d.date:%a %d %b}: {d.sky()}, {_n(d.t_min)}-{_n(d.t_max, ' C')}, rain "
+        label = RELATIVE_DAYS.get((d.date - there.date()).days, "") if there is not None else ""
+        lines.append(f"{label}{d.date:%a %d %b}: {d.sky()}, {_n(d.t_min)}-{_n(d.t_max, ' C')}, rain "
                      f"{_n(d.rain_mm, ' mm', 1)} ({_n(d.rain_chance, '%')} chance, {_n(d.rain_hours, ' h')}), "
                      f"wind up to {_n(d.wind_max, ' km/h')}, gusts {_n(d.gust_max, ' km/h')}, UV {_n(d.uv, '', 1)}")
     if usual is not None and fc.days:
