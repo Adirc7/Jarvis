@@ -83,6 +83,15 @@ def _words(text: str) -> set[str]:
     return {w for w in text.split() if len(w) >= 3 and w not in STOP and not w.isdigit()}
 
 
+# A chat in the window's history: one Jarvis run, or one day for rows imported without a run.
+_CHAT_KEY = "CASE WHEN session<>'' THEN session ELSE 'day:' || substr(time,1,10) END"
+
+
+def _like(word: str) -> str:
+    """A search word taken literally by LIKE ... ESCAPE '\\' (so % and _ are just characters)."""
+    return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _relevance(words: set[str], row: dict) -> int:
     q_words, a_words = _words(row["question"]), _words(row["reply"])
     return sum(3 for word in words if word in q_words) + sum(1 for word in words if word in a_words)
@@ -199,6 +208,45 @@ class ConversationArchive:
             rows = list(db.execute("SELECT question FROM exchanges ORDER BY time DESC LIMIT ?",
                                    (max(0, min(256, int(limit))),)))
         return [row["question"] for row in reversed(rows)]
+
+    # ---- the window's history sidebar: chats to list and read back, never sent to a model ----
+    def sessions(self, query: str = "", *, limit: int = 50) -> list[dict]:
+        """One row per chat (a Jarvis run), newest first: key, first, last, count, title.
+
+        Rows imported without a session are grouped by day ("day:YYYY-MM-DD"). With a query,
+        only chats holding every word somewhere (a question or a reply) are kept.
+        """
+        limit = max(0, min(200, int(limit)))
+        words = unicodedata.normalize("NFKC", query or "").split()[:8]
+        if not limit:
+            return []
+        params: list = ["%" + _like(w) + "%" for w in words]
+        hits = ("WHERE " + " AND ".join("key IN (SELECT key FROM keyed WHERE (question || ' ' || reply) "
+                                        "LIKE ? ESCAPE '\\')" for _ in words)) if words else ""
+        sql = (f"WITH keyed AS (SELECT {_CHAT_KEY} AS key, time, question, reply FROM exchanges) "
+               "SELECT key, first, last, count, question AS title FROM ("
+               "SELECT key, question, MIN(time) OVER chat AS first, MAX(time) OVER chat AS last, "
+               "COUNT(*) OVER chat AS count, ROW_NUMBER() OVER (PARTITION BY key ORDER BY time) AS n "
+               f"FROM keyed {hits} WINDOW chat AS (PARTITION BY key)) WHERE n = 1 ORDER BY last DESC LIMIT ?")
+        with self._db() as db:
+            rows = [dict(r) for r in db.execute(sql, [*params, limit])]
+        for row in rows:
+            title = " ".join(row["title"].split())
+            row["title"] = title if len(title) <= 80 else title[:79].rstrip() + "…"
+        return rows
+
+    def exchanges(self, key: str, *, limit: int = 200) -> list[dict]:
+        """One chat's exchanges, oldest first (its latest `limit` when it is longer)."""
+        limit = max(0, min(500, int(limit)))
+        if key.startswith("day:"):
+            clause, param = "session='' AND substr(time,1,10)=?", key[4:]
+        else:
+            clause, param = "session=?", key
+        with self._db() as db:
+            rows = [dict(r) for r in db.execute(
+                f"SELECT time, question, reply, source FROM exchanges WHERE {clause} ORDER BY time DESC LIMIT ?",
+                (param, limit))]
+        return rows[::-1]
 
     def search(self, question: str, *, limit: int = 4, now: datetime | None = None,
                exclude_session: str = "") -> list[dict]:

@@ -2269,3 +2269,40 @@ Changes-mind is the weak spot, as expected: old counts outvote new ones
 4 good, 121.4 bad and the learner tries logical and supportive about half
 each (1000 draws: 506, 493, balanced 1). Whether an interruption really
 means "not this style" is the open question for the report.
+
+## 2026-12-06: a new window, after OpenJarvis's
+
+Adhi liked OpenJarvis's window and chose four of its ideas: the chat in the
+middle, saved chats on the left, a System panel on the right, and a
+light/dark switch, with the orb kept big. Only the layout and look were
+borrowed (OpenJarvis's window is React and Tailwind; Jarvis's stays one HTML
+file with no build step).
+
+- **Chat** (`ui/index.html`): under the orb, newest at the bottom. Your
+  words are in a bubble on the right and his are on the left, with
+  "Jarvis · groq_oss · 19:10" under each. The model comes from the turn's
+  own Model step, not `llm.last_provider`: that is never reset, so a timer
+  set after a chat would have shown the chat's model. The two caption lines
+  and the aside's Conversation list are gone. The orb is bigger until the
+  first message. A panel (map, board, lesson, 3D, problem) now covers the
+  chat, so its latest line shows under any open panel, and "Back to Jarvis"
+  counts what was said meanwhile.
+- **Saved chats** (left): `ConversationArchive.sessions(query)`, one row per
+  Jarvis run (rows imported without a run are grouped by day), and
+  `exchanges(key)`. Search keeps the chats that hold every word somewhere,
+  with `%` and `_` taken literally. `GET /history` serves them, but only with
+  the page's token, because unlike `/state` it is the whole archive.
+  Opening one shows it read-only; talking or typing goes back to the live
+  chat.
+- **System** (right): `Telemetry.session_summary()`, numbers only: requests
+  (answered, stopped, failed), time to the first word (last and median),
+  the model, and GPU joules (last reply and this run) where the card has a
+  counter. The trace, actions, timers, web results and news are below it,
+  as before.
+- **Light/dark**: CSS variables for both, chosen with ☀/☾ and remembered.
+  It is set in `<head>` before anything is drawn, so it never flashes. The
+  orb keeps its gold (teal for Friday) in both. The panels stay dark in
+  both themes, because `lesson.js`, `explore.js` and `problem.js` draw for a
+  dark page (45 colours in their code).
+- **Narrow windows**: at 1200 px or less the saved chats open as a drawer;
+  at 900 px or less everything is one column.

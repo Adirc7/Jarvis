@@ -385,3 +385,54 @@ def test_misheard_sinhala_still_switches(settings):
     lm = LanguageManager(settings.languages, "en")
     assert lm.detect_switch("Can we speak in singular language?") == "si"     # Whisper's "Sinhala", 21 Oct
     assert lm.detect_switch("Is data a singular or plural noun in English grammar?") is None
+
+
+# ---- the window's history sidebar (archive.sessions / archive.exchanges, 6 Dec) ----
+def _archive_with_chats(tmp_path):
+    from jarvis.memory.archive import ConversationArchive
+    archive = ConversationArchive(tmp_path / "conversations.sqlite3")
+    archive.add("what is LoRa?", "LoRa is long range radio.", when="2026-12-05T10:00:00", session="aaaa1111")
+    archive.add("and its range?", "About 10 km, 100% line of sight.", when="2026-12-05T10:01:00", session="aaaa1111")
+    archive.add("an old question", "an old reply", when="2026-11-01T09:00:00", session="")
+    archive.add("another old one", "x_y in a reply", when="2026-11-01T09:05:00", session="")
+    archive.add("a different day", "still old", when="2026-11-02T09:00:00", session="")
+    archive.add("hello", "Hello, sir.", when="2026-12-06T08:00:00", session="bbbb2222")
+    return archive
+
+
+def test_saved_chats_are_listed_newest_first_one_per_run(tmp_path):
+    archive = _archive_with_chats(tmp_path)
+    chats = archive.sessions()
+    assert [c["key"] for c in chats] == ["bbbb2222", "aaaa1111", "day:2026-11-02", "day:2026-11-01"]
+    lora = chats[1]
+    assert lora["title"] == "what is LoRa?" and lora["count"] == 2           # its first question names it
+    assert (lora["first"], lora["last"]) == ("2026-12-05T10:00:00", "2026-12-05T10:01:00")
+    assert archive.sessions(limit=1)[0]["key"] == "bbbb2222"
+
+
+def test_saved_chats_search_every_word_anywhere_in_the_chat(tmp_path):
+    archive = _archive_with_chats(tmp_path)
+    assert [c["key"] for c in archive.sessions("km")] == ["aaaa1111"]           # only in a reply
+    assert [c["key"] for c in archive.sessions("lora KM")] == ["aaaa1111"]      # words in two exchanges
+    assert archive.sessions("lora hello") == []
+    assert [c["key"] for c in archive.sessions("100%")] == ["aaaa1111"]
+    assert archive.sessions("x%y") == [] and archive.sessions("1_0") == []       # % and _ are just characters
+    assert [c["key"] for c in archive.sessions("x_y")] == ["day:2026-11-01"]
+
+
+def test_a_saved_chat_reads_back_in_order(tmp_path):
+    archive = _archive_with_chats(tmp_path)
+    assert [x["question"] for x in archive.exchanges("aaaa1111")] == ["what is LoRa?", "and its range?"]
+    assert [x["question"] for x in archive.exchanges("day:2026-11-01")] == ["an old question", "another old one"]
+    assert [x["question"] for x in archive.exchanges("aaaa1111", limit=1)] == ["and its range?"]   # the latest
+    assert archive.exchanges("nope") == []
+    archive.forget()
+    assert archive.sessions() == []
+
+
+def test_long_titles_are_shortened(tmp_path):
+    from jarvis.memory.archive import ConversationArchive
+    archive = ConversationArchive(tmp_path / "c.sqlite3")
+    archive.add("word " * 40, "reply", session="cccc3333")
+    title = archive.sessions()[0]["title"]
+    assert len(title) == 80 and title.endswith("…") and "  " not in title

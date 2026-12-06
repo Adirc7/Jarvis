@@ -127,13 +127,31 @@ async def test_the_app_sends_what_was_said(settings, monkeypatch):
     app.view = FakeView()
     await app.handle_text("hi there")
     assert app.view.events == [("you", {"text": "hi there", "source": "keyboard"}),
-                               ("jarvis", {"text": "Hello, sir.", "speaker": "Jarvis"})]
+                               ("jarvis", {"text": "Hello, sir.", "speaker": "Jarvis", "provider": "groq"})]
     snap = app._snapshot()
     assert snap["speaker"] == "Jarvis" and snap["mode"] == "idle" and snap["timers"] == [] and snap["news"] == []
     trace = snap["turn"]
     assert set(trace) == {"id", "state", "kind", "elapsed_ms", "stages"}
     assert trace["state"] == "completed" and trace["kind"] == "chat"
     assert all(set(stage) == {"stage", "status", "elapsed_ms"} for stage in trace["stages"])
+    # the System panel: this run's numbers, no text
+    session = snap["session"]
+    assert session["requests"] == 1 and session["answered"] == 1 and session["first_ms_last"] is not None
+    assert all(value is None or isinstance(value, (bool, int, float)) for value in session.values())
+
+
+def test_a_reply_made_without_a_model_names_none(settings):
+    # llm.last_provider is never reset: a timer set after a chat must not show the chat's model.
+    from jarvis.runtime.context import TurnStage
+    app = App(settings, Telemetry.disabled(), out=lambda *a, **k: None)
+    app.view = FakeView()
+    app.llm.last_provider = "groq"
+    app._after_reply("set a timer for 5 minutes", "Timer set.", app.telemetry.turn(source="keyboard"))
+    chat = app.telemetry.turn(source="keyboard")
+    chat.step(TurnStage.MODEL, provider="groq_oss", route="talk")
+    app._after_reply("hi", "Hello, sir.", chat)
+    replies = [data["provider"] for kind, data in app.view.events if kind == "jarvis"]
+    assert replies == ["", "groq_oss"]
 
 
 def test_snapshot_exposes_at_most_five_bounded_web_results(settings):
@@ -192,7 +210,7 @@ async def test_a_spoken_turn_reaches_the_window(settings):
     app.view = FakeView()
     assert await app.voice_turn(AUDIO, 1.0) == "Hello, sir."
     assert app.view.events == [("you", {"text": "tell me something nice", "source": "voice"}),
-                               ("jarvis", {"text": "Hello, sir.", "speaker": "Jarvis"})]
+                               ("jarvis", {"text": "Hello, sir.", "speaker": "Jarvis", "provider": "fake"})]
 
 
 def test_the_orb_shows_speaking_while_the_voice_plays(settings):
@@ -480,3 +498,88 @@ def test_the_orb_hears_jarvis_and_you_as_loudness_only(settings):
     player.play(np.zeros(100, np.float32), 24000)
     player.wait_idle(2)
     assert played == [("orb", 24000), 100]                                             # the orb first, then the sound
+
+
+# ---- the new window (6 Dec): saved chats on the left, the chat under the orb, System on the right ----
+def history(view, query="", token=None, host=None):
+    conn = http.client.HTTPConnection("127.0.0.1", view.port, timeout=5)
+    headers = {"Host": host or f"127.0.0.1:{view.port}"}
+    if token is not False:
+        headers["X-Jarvis-Token"] = token or view.token
+    conn.request("GET", "/history" + query, headers=headers)
+    r = conn.getresponse()
+    body = r.read()
+    conn.close()
+    return r.status, (json.loads(body) if r.status == 200 else body)
+
+
+def test_saved_chats_are_read_only_with_the_pages_token():
+    asked = []
+
+    def chats(query, session):
+        asked.append((query, session))
+        return {"enabled": True, "sessions": [], "count": 0} if not session else {"exchanges": []}
+
+    v = LiveView(port=0, chats=chats)
+    v.start()
+    try:
+        assert history(v, "?q=lora%20range") == (200, {"enabled": True, "sessions": [], "count": 0})
+        assert history(v, "?session=aaaa1111")[0] == 200 and history(v, "?session=day:2026-11-01")[0] == 200
+        assert asked == [("lora range", ""), ("", "aaaa1111"), ("", "day:2026-11-01")]
+        # the whole archive: another site (no token, a guess) or a DNS trick gets nothing
+        assert history(v, token=False)[0] == 403 and history(v, token="guess")[0] == 403
+        assert history(v, token="ünïcode")[0] == 403
+        assert history(v, host="evil.example")[0] == 403
+        assert history(v, "?session=../../etc")[0] == 400 and history(v, "?session=day:x")[0] == 400
+        history(v, "?q=" + "a" * 500)
+        assert len(asked[-1][0]) == 200
+    finally:
+        v.stop()
+    off = LiveView(port=0)                                         # no archive: the sidebar says so
+    off.start()
+    try:
+        assert history(off) == (200, {"enabled": False})
+    finally:
+        off.stop()
+
+
+def test_a_broken_archive_does_not_break_the_window():
+    def chats(query, session):
+        raise OSError("disk")
+
+    v = LiveView(port=0, chats=chats)
+    v.start()
+    try:
+        status, body = history(v)
+        assert status == 200 and body["error"] and "disk" not in json.dumps(body)
+    finally:
+        v.stop()
+
+
+def test_the_app_lists_and_reads_its_saved_chats(settings, tmp_path):
+    app = App(settings, Telemetry.disabled(), out=lambda *a, **k: None)
+    if app.archive is None:
+        assert app._window_chats("", "") == {"enabled": False}
+        return
+    app.archive.add("what is LoRa?", "Long range radio.", session=app.telemetry.session_id)
+    listed = app._window_chats("lora", "")
+    assert listed["enabled"] and listed["now"] == app.telemetry.session_id and listed["count"] >= 1
+    assert listed["sessions"][0]["key"] == app.telemetry.session_id
+    read = app._window_chats("", app.telemetry.session_id)
+    assert [x["question"] for x in read["exchanges"]] == ["what is LoRa?"]
+    app.archive = None
+    assert app._window_chats("", "") == {"enabled": False}
+
+
+def test_the_page_has_the_three_columns_and_both_themes(view):
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+    for part in ('id="history"', 'id="histSearch"', 'id="thread"', 'id="pastThread"', 'id="system"',
+                 'id="themeBtn"', 'id="historyBtn"', 'id="sysRequests"', 'id="sysGpu"', 'id="panelCap"'):
+        assert part in page, part
+    assert 'data-theme="dark"' in page and ':root[data-theme="light"]' in page
+    assert 'localStorage.getItem("jarvisTheme")' in page.split("</head>")[0]      # set before the page is drawn
+    assert ':root[data-theme="light"] #panel' in page                             # panels stay dark
+    assert '"X-Jarvis-Token": TOKEN' in page.split("function histGet")[1][:200]   # the sidebar sends the token
+    assert "Iskoola Pota" in page and "Nirmala UI" in page                         # Sinhala and Tamil letters
+    assert "innerHTML" not in page and "insertAdjacentHTML" not in page

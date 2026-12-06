@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import json
 import math
+import statistics
 import sys
 import threading
 import time
 import uuid
+from collections import deque
 from contextvars import ContextVar
 from contextlib import contextmanager
 from datetime import datetime
@@ -71,6 +73,10 @@ class Telemetry:
         self._live_sequence = 0
         self._active_turns: dict[str, tuple[int, Turn]] = {}
         self._latest_finalized: dict[str, Any] | None = None
+        # the window's System panel: numbers only (how many requests, how fast, how many joules)
+        self._outcomes = {outcome.value: 0 for outcome in TurnOutcome}
+        self._first_ms: deque[float] = deque(maxlen=500)
+        self._gpu_j: list[float] = []
         self.energy: Any = None        # gpu.GpuEnergy when the card has a counter: turns log gpu_j
         if path is not None:
             try:
@@ -144,9 +150,38 @@ class Telemetry:
 
     def _turn_finalized(self, turn: "Turn") -> None:
         snapshot = turn._live_snapshot()
+        trace = turn.trace or {}
+        outcome = str(trace.get("outcome") or "")
+        marks = trace.get("marks") or {}
+        # How long until the first word: heard (voice), else shown (text), else the whole turn.
+        first = next((float(marks[k]) for k in ("first_audio", "first_token", "reply_ready")
+                      if isinstance(marks.get(k), (int, float))), trace.get("duration_ms"))
+        gpu_j = trace.get("gpu_j")
         with self._live_lock:
             self._active_turns.pop(turn.id, None)
             self._latest_finalized = snapshot
+            if outcome in self._outcomes:
+                self._outcomes[outcome] += 1
+            if outcome == TurnOutcome.COMPLETED.value and isinstance(first, (int, float)) and math.isfinite(first):
+                self._first_ms.append(max(0.0, float(first)))
+            if isinstance(gpu_j, (int, float)) and math.isfinite(gpu_j):
+                self._gpu_j.append(float(gpu_j))
+
+    def session_summary(self) -> dict[str, Any]:
+        """This run so far, for the window's System panel. Numbers only: no text, ids or names."""
+        with self._live_lock:
+            counts, firsts, joules = dict(self._outcomes), list(self._first_ms), list(self._gpu_j)
+        return {
+            "requests": sum(counts.values()),
+            "answered": counts[TurnOutcome.COMPLETED.value],
+            "cancelled": counts[TurnOutcome.CANCELLED.value],
+            "failed": counts[TurnOutcome.FAILED.value],
+            "first_ms_last": round(firsts[-1]) if firsts else None,
+            "first_ms_median": round(statistics.median(firsts)) if firsts else None,
+            "gpu": self.energy is not None,
+            "gpu_j_last": round(joules[-1], 1) if joules else None,
+            "gpu_j_total": round(sum(joules), 1) if joules else None,
+        }
 
     def turn_snapshot(self) -> dict[str, Any] | None:
         """Latest active request, otherwise the latest result, with a strict privacy allowlist.

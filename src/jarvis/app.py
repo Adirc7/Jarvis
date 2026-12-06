@@ -1086,7 +1086,13 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 and self.history and self.history[-1].get("content") == reply):
             self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
             self.memory.save()
-        self._show("jarvis", text=reply, speaker=self._speaker())
+        # The model that made this reply, from this turn's own trace (llm.last_provider is never
+        # reset, so a timer or a command answered without a model would show the last one).
+        provider = "" if turn is None else next(
+            (str(s.data.get("provider") or "") for s in reversed(turn.steps)
+             if s.stage is TurnStage.MODEL and s.status in ("completed", "fallback")), "")
+        self._show("jarvis", text=reply, speaker=self._speaker(),
+                   provider="" if provider in ("unknown", "none") else provider)
         self._tables_to_board(reply)
         self._lesson_noted(question, reply)          # offered to show it? (lesson_mode.py)
         if self.coach is not None:
@@ -1977,7 +1983,17 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 "lesson": self._lesson_snapshot(), "mood": self._mood_for_window(),
                 "personalization": self._personalization_for_window(),
                 "turn": self.telemetry.turn_snapshot(),
+                "session": self.telemetry.session_summary(),
                 "problem": self._problem is not None, "problem_open": self._problem is not None and self.panel == "problem"}
+
+    def _window_chats(self, query: str, session: str) -> dict[str, Any]:
+        """The window's history sidebar: saved chats (search them), or one chat's exchanges."""
+        if self.archive is None:
+            return {"enabled": False}
+        if session:
+            return {"enabled": True, "session": session, "exchanges": self.archive.exchanges(session)}
+        return {"enabled": True, "now": self.telemetry.session_id, "count": self.archive.stats()["count"],
+                "sessions": self.archive.sessions(query)}
 
     def _mood_for_window(self) -> str:
         if self.heard is None or time.monotonic() - self._heard_at > 60:
@@ -2012,7 +2028,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                  board=lambda: self.info.board if self.info is not None else None,
                                  lesson=self._lesson_data,
                                  figure=self._figure,
-                                 problem=self._problem_data, on_upload=self._window_upload)
+                                 problem=self._problem_data, on_upload=self._window_upload,
+                                 chats=self._window_chats)
             url = self.view.start()
         except OSError as exc:                       # the port is taken (another Jarvis running?)
             self.view = None
