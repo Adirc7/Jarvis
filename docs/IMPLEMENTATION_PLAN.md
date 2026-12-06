@@ -42,7 +42,7 @@ review**, or **you run**.
 |---|---|---|---|
 | M0 | Laptop check: setup, hardware check, first conversation, first measurements | you run | done (smoke test passes 28 Oct; latency in docs/RESULTS.md); recording round 1 left |
 | M1 | Greeting (done) and replying in the language you speak | Claude drafts, you review | built; Sinhala hearing waits on R (Whisper) |
-| M2 | Empathy feedback learner (Thompson sampling) | Claude builds the frame; **you** write the learner | frame built 31 Oct (signals, counts, coach, simulator, checks; docs/TRAINING_EMPATHY.md); your learner next |
+| M2 | Empathy feedback learner (Thompson sampling) | Claude builds the frame; **you** write the learner | frame built 31 Oct (signals, counts, coach, simulator, checks; docs/TRAINING_EMPATHY.md); learner written 6 Dec (Claude, at your request), simulated and switched on; a week of real use and one improvement next |
 | M3 | Phase 2: tools, safety gate and intent test set | Claude drafts the gate; **you** write tools, tests and the safety test set | gate, confirm box, 6 PC tools, safety sets built 28-30 Oct; intent model level 1 trained, level 2 next (you) |
 | M4 | Study skill, level 1 | **you**, with Claude's outline | SymPy-checked maths and hints-first tutoring built 30 Oct; a week of use left |
 | M5 | Emotion model beside Whisper (Phase 1.5) | Claude builds the frame; **you** label, train and measure | frame built 31 Oct (baseline beside Whisper, hedged hint, /mood labels, evaluation; docs/TRAINING_EMOTION.md); your labels and classifier next |
@@ -110,23 +110,26 @@ asked.
 like); exploration and exploitation; Thompson sampling (ARCHITECTURE.md,
 section 8).
 
-**Build:**
+**Build** (the frame in `src/jarvis/empathy/` was built 31 Oct; the steps
+are in docs/TRAINING_EMPATHY.md):
 
-- `src/jarvis/learning/bandit.py`: `BetaBandit(arms)` with `choose(rng)`,
-  `update(arm, reward)`, `save(path)` and `load(path)`; the counts live in
-  `state/empathy_bandit.json`.
-- Feedback detection: "thanks", "perfect" = good; "too much", "be more
-  direct", "not what I asked" = bad. The phrases go in `persona.toml`.
-- In `app.py`: pick the mode for each reply with the bandit, unless you set
-  one with `/empathy`; never leave the allowed range; real distress always
-  gets supportive.
+- `src/jarvis/empathy/thompson.py`: `ThompsonLearner` with
+  `choose(modes, counts, rng)`; the counts live in `state/empathy.json`
+  (`store.py`). Written 6 Dec.
+- Feedback detection (`signals.py`): "thanks", "that helped" = good; "too
+  long", "be more direct", "not what I asked" = bad; asking again and
+  interrupting count as bad with less weight.
+- In `app.py` (`coach.py`): the learner picks the mode, unless you set one
+  with `/empathy`; never outside the allowed modes; real distress always
+  gets supportive. `[empathy] learner = "thompson"` switches it on.
 
-**Test:** a seeded random generator gives repeatable choices; a simulation
-where "supportive" is liked 80% of the time shows the bandit choosing it
-more and more.
+**Test:** a seeded random generator gives repeatable choices
+(`tests/test_empathy_yours.py`); simulated users who prefer one mode show
+the learner's regret staying low (`scripts/simulate_empathy.py`).
 
-**Done when:** tests pass, plus a plot from the simulation (choices over 200
-rounds) for your report.
+**Done when:** tests pass, plus the simulator's table and plot
+(`docs/empathy_simulation.md`, `.svg`) and a week of real use for your
+report.
 
 ## M3. Phase 2: tools and safety
 
