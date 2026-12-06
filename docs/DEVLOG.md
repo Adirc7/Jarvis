@@ -2243,3 +2243,29 @@ of commit memory (17.8 of 23.6 GB in use with Jarvis closed; Windows' own
 `dwm.exe` stopped with "fatal memory exhaustion" in the same second the
 voice failed with "bad allocation", and the second start crashed in torch's
 `c10.dll`).
+
+## 2026-12-06: M2, the empathy learner switched on
+
+`src/jarvis/empathy/thompson.py`: Thompson sampling over the three modes,
+each mode's chance of good feedback as Beta(good + 1, bad + 1), one draw
+each, the biggest wins. Written by Claude at Adhi's request (the guide's
+answer, as the file's header says); the 5 checks in
+`tests/test_empathy_yours.py` pass. `scripts/simulate_empathy.py`, regret
+after 300 replies, mean ± sd over 100 seeded runs:
+
+| simulated user | fixed (balanced) | random | ε-greedy (0.1) | Thompson |
+|---|---|---|---|---|
+| wants logical | 90.0 ± 0.0 | 90.5 ± 4.0 | 13.5 ± 11.7 | 6.9 ± 3.1 |
+| wants supportive | 75.0 ± 0.0 | 79.5 ± 3.6 | 13.8 ± 12.5 | 8.1 ± 4.1 |
+| close call | 0.0 ± 0.0 | 15.0 ± 0.7 | 10.0 ± 8.5 | 10.5 ± 5.3 |
+| changes mind | 82.5 ± 0.0 | 84.7 ± 4.7 | 77.2 ± 9.8 | 63.5 ± 13.6 |
+| sparse feedback | 90.0 ± 0.0 | 90.2 ± 3.9 | 23.6 ± 22.9 | 17.8 ± 10.8 |
+
+Changes-mind is the weak spot, as expected: old counts outvote new ones
+(step 5's forgetting is the fix to try). Switched on in Adhi's
+`settings.local.toml`. The real counts since 1 Nov are all on balanced
+(the only mode used): 236 signals, of which 214 interruptions
+(push-to-talk while he spoke), 18 repeats and 4 good, so balanced starts at
+4 good, 121.4 bad and the learner tries logical and supportive about half
+each (1000 draws: 506, 493, balanced 1). Whether an interruption really
+means "not this style" is the open question for the report.
