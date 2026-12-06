@@ -149,6 +149,7 @@ def test_kokoro_moves_to_the_cpu_when_the_gpu_fails(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=FakeKokoro))
     monkeypatch.setattr(tts_mod, "kokoro_session", lambda path, device="auto", saver=True: device)
     monkeypatch.setattr(tts_mod.KokoroTTS, "_shared", {})
+    monkeypatch.setattr(tts_mod.KokoroTTS, "_gpu_error", {})
     model, voices = tmp_path / "m.onnx", tmp_path / "v.bin"
     model.write_bytes(b"x")
     voices.write_bytes(b"x")
@@ -158,6 +159,57 @@ def test_kokoro_moves_to_the_cpu_when_the_gpu_fails(monkeypatch, tmp_path):
     assert len(jarvis.synthesize("Hello, sir.")) == 240              # failed on the GPU, spoke on the CPU
     assert jarvis.device == "cpu" and "CUDNN" in jarvis.fell_back
     assert len(friday.synthesize("ආයුබෝවන්")) == 240 and friday.device == "cpu"   # the shared model moved too
+    assert friday.fell_back == jarvis.fell_back
+
+
+def test_kokoro_lets_the_gpu_copy_go_first_and_tries_the_cpu_again(monkeypatch, tmp_path):
+    # 6 Dec: the CPU copy was loaded beside the GPU one, ran out of memory ("bad allocation"),
+    # and the voice was text only for the rest of the session.
+    import sys
+    import weakref
+
+    from jarvis.voice import tts as tts_mod
+    gpu, cpu_loads = [], []
+
+    class FakeKokoro:
+        def __init__(self, device):
+            self.device = device
+            self.sess = SimpleNamespace(get_providers=lambda: (
+                ["CUDAExecutionProvider"] if device == "cuda" else ["CPUExecutionProvider"]))
+
+        @classmethod
+        def from_session(cls, session, voices):
+            if session == "cpu":
+                cpu_loads.append(gpu[0]() is None)                  # was the GPU copy already gone?
+                if len(cpu_loads) == 1:
+                    raise RuntimeError("bad allocation")
+            kokoro = cls(session)
+            if session == "cuda":
+                gpu.append(weakref.ref(kokoro))
+            return kokoro
+
+        def get_voices(self):
+            return ["bm_lewis"]
+
+        def create(self, text, voice, speed, lang):
+            if self.device == "cuda":
+                raise RuntimeError("CUDA failure 999: unknown error")
+            return np.zeros(240, np.float32), 24000
+
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=FakeKokoro))
+    monkeypatch.setattr(tts_mod, "kokoro_session", lambda path, device="auto", saver=True: device)
+    monkeypatch.setattr(tts_mod.KokoroTTS, "_shared", {})
+    monkeypatch.setattr(tts_mod.KokoroTTS, "_gpu_error", {})
+    model, voices = tmp_path / "m.onnx", tmp_path / "v.bin"
+    model.write_bytes(b"x")
+    voices.write_bytes(b"x")
+    jarvis = tts_mod.KokoroTTS(model, voices, "bm_lewis", device="cuda")
+    with pytest.raises(RuntimeError, match="bad allocation"):
+        jarvis.synthesize("Hello, sir.")
+    assert cpu_loads == [True]                                      # freed before the CPU load
+    assert jarvis.device == "cpu" and "999" in jarvis.fell_back
+    assert len(jarvis.synthesize("Hello again.")) == 240            # the next sentence loads it on the CPU
+    assert cpu_loads == [True, True]
 
 
 def test_gpu_memory_reads_nvidia_smi(monkeypatch):

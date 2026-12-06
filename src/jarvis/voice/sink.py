@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, AsyncIterator, Callable
 
@@ -68,7 +69,12 @@ class VoiceSink(TextSink):
         self._tel = telemetry or Telemetry.disabled()
         self._languages = getattr(settings, "languages", {})
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
-        self._broken: dict[str, str] = {}      # language code -> TTS error, reported once
+        # language code -> when its voice failed. A missing model file stays
+        # broken; anything else (6 Dec: out of memory moving to the CPU) is
+        # tried again after retry_after_s, instead of text only until restart.
+        self._broken: dict[str, float] = {}
+        self._said_broken: set[str] = set()     # "voice unavailable" is said once per failure, not per retry
+        self.retry_after_s = float(settings.get("tts.retry_after_s", 60))
         self._cpu_noted: set[str] = set()       # voices already reported as moved to the CPU
         self._chunk_cfg = dict(
             first_min_chars=int(settings.get("tts.first_chunk_min_chars", 12)),
@@ -164,7 +170,7 @@ class VoiceSink(TextSink):
         """Pre-render this language's fillers so they can play instantly (blocking)."""
         if not self.fillers_enabled or lang.code in self._fillers or not lang.fillers:
             return
-        if lang.code in self._broken:
+        if self._voice_down(lang):
             return
         try:
             rendered = [self.tts.render(t, lang, self.speed_factor) for t in lang.fillers]
@@ -178,7 +184,17 @@ class VoiceSink(TextSink):
 
     # ---- internals ------------------------------------------------------
     def _can_speak(self, lang: Language) -> bool:
-        return not self.muted and lang.code not in self._broken
+        return not self.muted and not self._voice_down(lang)
+
+    def _voice_down(self, lang: Language) -> bool:
+        """True while this language's voice is broken; false again once it is time to retry."""
+        failed = self._broken.get(lang.code)
+        if failed is None:
+            return False
+        if time.monotonic() - failed < self.retry_after_s:
+            return True
+        del self._broken[lang.code]             # try the voice again with this reply
+        return False
 
     def _note_cpu_fallback(self, lang: Language) -> None:
         """Say once if the voice had to move from the graphics card to the CPU."""
@@ -191,10 +207,22 @@ class VoiceSink(TextSink):
             self._tel.log("tts_fallback_cpu", language=lang.code, error=reason)
 
     def _report_broken(self, lang: Language, exc: Exception) -> None:
-        if lang.code not in self._broken:
-            self._broken[lang.code] = str(exc)
-            self.out(f"\n[voice] {lang.name} voice unavailable, replies will be text only: {exc}")
-            self._tel.log("tts_error", language=lang.code, error=str(exc)[:300])
+        if lang.code in self._broken:
+            return
+        final = isinstance(exc, (FileNotFoundError, ImportError, ValueError))   # no file, no package, no such voice
+        self._broken[lang.code] = float("inf") if final else time.monotonic()
+        if lang.code not in self._said_broken:
+            self._said_broken.add(lang.code)
+            later = "" if final else f" for now (trying again in {self.retry_after_s:.0f} s)"
+            self.out(f"\n[voice] {lang.name} voice unavailable, replies will be text only{later}: {exc}")
+        self._tel.log("tts_error", language=lang.code, error=str(exc)[:300], retry=not final)
+
+    def _note_voice_back(self, lang: Language) -> None:
+        """Say once when a voice that failed speaks again."""
+        if lang.code in self._said_broken:
+            self._said_broken.discard(lang.code)
+            self.out(f"\n[voice] The {lang.name} voice is back.")
+            self._tel.log("tts_recovered", language=lang.code)
 
     async def _filler_if_slow(self, lang: Language, token: CancelToken, turn: Turn,
                               reply_started: asyncio.Event) -> None:
@@ -247,6 +275,7 @@ class VoiceSink(TextSink):
                     continue                # one piece it can't say isn't a broken voice: say the rest
                 self._report_broken(voice, exc)
                 return
+            self._note_voice_back(voice)
             self._note_cpu_fallback(voice)
             if token is not None and token.cancelled:
                 return

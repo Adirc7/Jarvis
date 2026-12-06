@@ -276,6 +276,48 @@ async def test_broken_voice_falls_back_to_text(settings):
     assert sum("voice unavailable" in line for line in out) == 1
 
 
+def _sink_with(settings, engine_factory, out):
+    return VoiceSink(settings, TTSRouter(settings, style=VoiceStyle(enabled=False), factory=engine_factory),
+                     AudioPlayer(RecordingBackend()), out=lambda *a, **k: out.append("".join(map(str, a))))
+
+
+async def test_a_voice_that_failed_is_tried_again_later(settings):
+    calls, spoken, out = [], [], []
+
+    class FlakyEngine(FakeEngine):
+        def synthesize(self, text, speed_factor=1.0):
+            calls.append(text)
+            if len(calls) == 1:
+                raise RuntimeError("bad allocation")            # 6 Dec: out of memory moving to the CPU
+            return super().synthesize(text, speed_factor)
+
+    sink = _sink_with(settings, lambda lang, s: FlakyEngine(lang.code, spoken), out)
+    en = settings.languages["en"]
+    await sink.say("First try.", en)
+    assert spoken == [] and sum("voice unavailable" in line and "trying again in 60 s" in line for line in out) == 1
+    await sink.say("Too soon.", en)
+    assert calls == ["First try."]                              # text only until the pause is over
+    sink.retry_after_s = 0
+    await sink.say("Back now.", en)
+    assert spoken == [("en", "Back now.")] and sum("voice is back" in line for line in out) == 1
+    await sink.say("Still here.", en)
+    assert sum("voice is back" in line for line in out) == 1   # said once
+
+
+async def test_a_missing_voice_file_is_not_tried_again(settings):
+    tries, out = [], []
+
+    def broken_factory(lang, s):
+        tries.append(lang.code)
+        raise FileNotFoundError("Kokoro files missing")
+    sink = _sink_with(settings, broken_factory, out)
+    sink.retry_after_s = 0
+    en = settings.languages["en"]
+    await sink.say("One.", en)
+    await sink.say("Two.", en)
+    assert tries == ["en"] and not any("trying again" in line for line in out)
+
+
 def test_system_prompt_asks_for_speakable_replies(settings):
     app, *_ = make_voice_app(settings, ["x"], FakeWhisper())
     assert "spoken aloud" in app.system_prompt()

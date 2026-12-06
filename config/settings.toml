@@ -95,6 +95,9 @@ first_chunk_max_chars = 60
 # workspace (a "Memory allocation failure" on 22 Oct stopped the voice). If
 # the GPU still fails, the voice moves to the CPU by itself.
 cuda_memory_saver = true
+# If the voice fails anyway (6 Dec: out of memory while moving to the CPU),
+# replies are text only for this long, then the voice is tried again.
+retry_after_s = 60
 chunk_min_chars = 40
 chunk_max_chars = 220
 # Say a short filler ("Mm, one moment") if the LLM hasn't sent any text this

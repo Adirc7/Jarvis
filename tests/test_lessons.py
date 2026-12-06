@@ -12,7 +12,7 @@ from jarvis.app import App
 from jarvis.knowledge.lessons import SCENES, PlanError, lesson_for_the_model, parse_plan, plan_prompt, resolve, \
     sketch_html
 from jarvis.knowledge.mathcheck import MathError, sample_surface
-from jarvis.lesson_mode import LESSON_SPEC, OFFER_NOTE, asks_to_see_it, lesson_action, said_yes
+from jarvis.lesson_mode import LESSON_SPEC, OFFER_NOTE, OFFERED, asks_to_see_it, lesson_action, said_yes
 from jarvis.telemetry import Telemetry
 from jarvis.ui.server import LiveView
 
@@ -174,6 +174,17 @@ def test_what_counts_as_yes_a_control_and_show_me():
     assert not any(asks_to_see_it(t) for t in ("show me the map of Sri Lanka", "show me YouTube", "show"))
 
 
+def test_offers_in_other_words_are_seen():
+    # 6 Dec: "display that visual" wasn't an offer, so "yes please" got words and no board.
+    assert all(OFFERED.search(t) for t in (
+        "Would you like me to display that visual now?", "Want me to show it?", "Shall I draw it for you?",
+        "Want me to put it on the board?", "Should I open a lesson on it?", "Would you like a diagram of it?",
+        "Can I illustrate that with a simulation?", "Want to see it?", "ඒක පෙන්නන්න ඕනද?"))
+    assert not any(OFFERED.search(t) for t in (
+        "Would you like to know more?", "Do you want the details?", "I showed it earlier.",
+        "Want me to show it? Anyway, that's the idea."))
+
+
 # ---- teaching it ---------------------------------------------------------------------------------
 async def test_explain_then_yes_teaches_it_step_by_step(settings):
     answer = "Entropy counts the ways a system can be arranged. Want me to show it?"
@@ -268,6 +279,30 @@ async def test_show_me_and_the_tool_start_a_lesson_and_a_bad_plan_is_tried_again
     assert "can you explain the field of a dipole" in prompt
     assert "electric field of a dipole (focus: in 3D)" in prompt
     assert kinds(events, "lesson")[-1]["id"] == 2
+
+
+async def test_yes_to_an_offer_to_display_it_starts_the_lesson(settings):
+    answer = "Hawking showed that black holes glow faintly and slowly shrink. Would you like me to display that visual now?"
+    app, model, said, events = lesson_app(settings, answer, json.dumps(PLAN))
+    await app.handle_text("explain Stephen Hawking's black hole theory")
+    assert app._offer is not None
+    assert await app.handle_text("yes please") == "Entropy: a lesson in 3 steps, in the window."
+    await app._lesson_task
+    assert kinds(events, "lesson")
+
+
+async def test_yes_after_an_explanation_lets_the_model_keep_an_offer_it_worded_oddly(settings):
+    answer = "Hawking radiation lets a black hole slowly evaporate. Ready for the picture, sir?"   # not OFFERED
+    app, model, said, events = lesson_app(
+        settings, answer, ("tool", "show_lesson", json.dumps({"topic": "Hawking radiation"})), json.dumps(PLAN),
+        "Glad it helped.")
+    await app.handle_text("explain Hawking radiation")
+    assert app._offer is None
+    assert await app.handle_text("yes please") == "Entropy: a lesson in 3 steps, in the window."
+    assert "show_lesson" in {t["function"]["name"] for t in model.requests[1]["tools"]}
+    await app._lesson_task
+    await app.handle_text("thanks, that was clear")
+    assert not app._yes_to_last_explanation("yes")                 # only right after the explanation
 
 
 async def test_a_lesson_that_cant_be_planned_says_so(settings):

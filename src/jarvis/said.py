@@ -42,6 +42,19 @@ LINES: dict[str, dict[str, str]] = {
         "si": "සමාවෙන්න, උත්තරේ මැද්දෙදි කනෙක්ෂන් එක කැඩුණා. ආයෙත් අහන්න.",
         "ta": "மன்னிக்கவும், என் பதிலின் நடுவில் இணைப்பு துண்டிக்கப்பட்டது. மீண்டும் கேளுங்கள்.",
     },
+    # The model said it did something nothing did (claims.py): put right at once, never left standing.
+    "claimed_show": {
+        "en": "Sorry, I didn't actually put anything on the screen just then. Say \"show me\" and I'll do it properly.",
+        "si": "සමාවෙන්න, ඇත්තටම මම ස්ක්‍රීන් එකේ මුකුත් පෙන්නුවේ නෑ. \"පෙන්නන්න\" කිව්වොත් මම ඒක හරියට පෙන්නන්නම්.",
+    },
+    "claimed_remind": {
+        "en": "Sorry, I didn't actually set that reminder. Ask me once more and I'll set it.",
+        "si": "සමාවෙන්න, ඇත්තටම මම ඒ රිමයින්ඩර් එක දැම්මේ නෑ. ආයෙත් එක පාරක් කිව්වොත් මම ඒක දාන්නම්.",
+    },
+    "claimed_did": {
+        "en": "Sorry, I didn't actually do that: nothing ran on my side. Ask me once more and I'll do it properly.",
+        "si": "සමාවෙන්න, ඇත්තටම මම ඒක කළේ නෑ, මගේ පැත්තෙන් මුකුත් රන් වුණේ නෑ. ආයෙත් එක පාරක් කිව්වොත් මම ඒක හරියට කරන්නම්.",
+    },
     # The stand-in answering instead (standin/): always said, never passed off as the model's answer.
     "standin_slow": {
         "en": "The connection's slow, so this is from {source}.",

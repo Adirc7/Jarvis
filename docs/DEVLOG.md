@@ -2306,3 +2306,80 @@ file with no build step).
   dark page (45 colours in their code).
 - **Narrow windows**: at 1200 px or less the saved chats open as a drawer;
   at 900 px or less everything is one column.
+
+## 2026-12-06: "visualise the black hole": no board, a lost voice, a false "it's shown"
+
+Adhi asked by voice for Stephen Hawking's black hole theory, explained and
+visualised. Whisper heard "show individualizing". Jarvis explained it and
+asked "Would you like me to display that visual now?". "Yes please" then got
+"The board is now displayed" with nothing shown, and halfway through, the
+voice stopped for the rest of the session. Three faults, three fixes:
+
+- **The archive took the lesson tool away.** The question matched two old
+  chats, and archive data withholds every tool. The board is offered to
+  every explanation just in case, so it didn't count as needed. Now a
+  request with words for showing ("show", "visualise", "diagram"...) or a
+  "yes" right after an explanation counts as needing the board
+  (`_asks_to_see` in `_archive_skipped`), and the archive is left out.
+- **The offer wasn't seen.** `OFFERED` knew "show", "visualise", "draw" and
+  "see it", not "display", "illustrate", "put it on the board", "open a
+  lesson" or "would you like a diagram". It knows them now. As a safety net,
+  a "yes" right after an explanation also gives the model `show_lesson`, so
+  an offer worded some other way can still be kept.
+- **The voice was lost for good.** The GPU failed, and the CPU copy of
+  Kokoro was loaded while the GPU copy was still held. That ran out of
+  memory ("bad allocation"), and the sink marked the voice broken until
+  restart. Now the model is held only in `KokoroTTS._shared`, so the GPU
+  copy is let go (and `gc.collect()` run, outside the `except`, whose
+  traceback still holds it) before the CPU copy loads. A failed CPU load is
+  tried again with the next sentence. The sink treats a failure as text
+  only for `tts.retry_after_s` (60 s), then tries the voice again and says
+  when it is back. A missing file, package or voice still stays broken.
+
+The general guard against claiming an action nothing took is the next
+entry.
+
+## 2026-12-06: Jarvis can't claim an action nothing did
+
+"The board is now displayed" with nothing shown was the third time the
+model claimed an action no tool took: "Done, I've plotted it" with MATLAB
+never run (1 Nov), and a reminder "set" with no reminder (5 Dec). Each was
+fixed at its cause. This is the general net under all of them.
+
+- **What counts as a claim** (`claims.py`, `claimed_action`): a finished
+  or happening-now action in Jarvis's words, sorted into show, remind,
+  play, run, open, pc, send and search. Examples: "I've opened Chrome",
+  "The board is now displayed", "Playing it now", "Reminder set for 5 pm",
+  "I'll remind you at 5". It is checked sentence by sentence. Questions,
+  sentences starting with "if", "when", "once", "shall" or "want", code,
+  and plain "I opened" (that can be about last week) are skipped.
+  Explanations don't match: "the board shows", "Hawking showed that",
+  "I've shown that the series converges", "a timer is set by calling
+  start()". Narrow on purpose: an "I didn't do that" after a good answer
+  would be worse than a miss. English only: in Sinhala, "පෙන්නුවා" is
+  "showed" for Hawking as much as for Jarvis.
+- **When it is backed** (`App._unbacked_claim`), checked only on a plain
+  reply (no tool call):
+  - a tool ran this turn;
+  - for "show", something is in the window now;
+  - for "remind", a reminder is waiting;
+  - for the rest, a tool did something the turn before ("thanks" ->
+    "You're welcome, I've opened it").
+- **What happens** when nothing backs it: the reply has already been
+  spoken, so Jarvis says one honest line straight after: "Sorry, I didn't
+  actually put anything on the screen just then. Say "show me" and I'll do
+  it properly." There are lines for reminders and other actions, in
+  English and Sinhala (`said.py`). The line stays in the history and the
+  archive, so the next turn doesn't build on the claim. The reply isn't
+  saved for the stand-in to learn from. The turn's trace gets
+  `unbacked_claim`, and the log gets `claimed_action` with the kind, the
+  route and whether tools were offered, so how often it happens can be
+  counted.
+- **Why a correction, not a second try with the tools**: the claim has
+  already been spoken, and a retry would let a safety net decide on its
+  own to open, play or send something. Saying it plainly keeps the next
+  move with Adhi.
+
+Tests: `tests/test_claims.py` has 22 claims, 27 offers and explanations
+that must not match, and the app putting a claim right, leaving a backed
+one alone, and speaking Sinhala as Friday.

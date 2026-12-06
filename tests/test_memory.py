@@ -234,6 +234,8 @@ EXPLAIN = {"research", "visual", "maths"}            # what the teach route gets
     ("solve x^2 - 5x + 6 = 0", "maths", {"maths", "problem"}, True),
     ("plot sin x with python", "code", {"python"}, True),
     ("explain how to differentiate x^2", "teach", EXPLAIN, True),        # maths words: the board
+    ("explain Hawking's black hole theory and show it", "teach", EXPLAIN, True),   # asked to see it: the lesson
+    ("Explain Stephen Hawking's theory and show individualizing.", "teach", EXPLAIN, True),   # as Whisper heard it
     # the past, or ordinary chat and explanations: the archive, as before
     ("what did we decide for my capstone?", "general", set(), False),
     ("which gateway did we find for the farm?", "general", set(), False),  # "find", but "did we"

@@ -41,6 +41,7 @@ from .agent.llm import FallbackLLM, LLMUnavailable, ToolCall, configured_provide
 from .agent.local_model import ManagedOllama
 from .agent.router import KeywordRouter, RouteDecision, Router
 from .bus import EventBus
+from .claims import claimed_action
 from .config import Settings
 from .events import (
     GestureEvent,
@@ -342,6 +343,11 @@ def _script_slips(reply: str) -> dict:
     return {}
 
 
+def _acted(turn: Turn | None) -> bool:
+    """Whether a tool really did something in this turn (its trace has a completed Tool step)."""
+    return turn is not None and any(s.stage is TurnStage.TOOL and s.status == "completed" for s in turn.steps)
+
+
 @dataclass(frozen=True)
 class ToolSaid:
     """What a PC tool did, said like a web tool's reply (tool name for the logs, words to say)."""
@@ -424,6 +430,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self._quit = asyncio.Event()             # /quit typed in the window, or the window closed
         self.pc = None                           # this computer (machines.py), noted when Jarvis starts
         self.panel = ""                          # what the window shows over the orb: map, board, lesson or nothing
+        self._acted_last_turn = False            # a tool really did something last turn (_unbacked_claim)
         self._init_lessons()                     # visual lessons (lesson_mode.py)
         self.recent_kinds: list[str] = []        # what the last fetch was about (news, weather, ...)
         self._input = input                      # the console (tests give lines instead)
@@ -713,6 +720,10 @@ class App(LessonMode, ExploreMode, ProblemMode):
         wanted = groups - IN_CASE_GROUPS
         if route == "teach" and not GROUP_WORDS["maths"].search(question):
             wanted.discard("maths")
+        if "visual" in groups and self._asks_to_see(question):
+            # Asked to see it, not offered in case (6 Dec: "explain Hawking's theory and show it" matched
+            # two old chats, the archive took the lesson tool away, and Jarvis only talked).
+            wanted.add("visual")
         if route == "command":
             why = "command"
         elif wanted or TOOL_WORDS.search(question) or DESK_WORDS.search(question):
@@ -977,6 +988,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 async with self._turn_lock:
                     self._show("you", text=text, source=source)
                     reply = await self._handle_text(text, source, turn, token)
+                    self._acted_last_turn = _acted(turn)
                     if token.cancelled:
                         turn.cancel("after_answer")
                     elif not turn.finished:
@@ -1385,18 +1397,50 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                            offered_tool_names)
         if self.web is not None and self.web.web_results():
             self.web.clear_search()          # an ordinary answer supersedes the old result choice
+        claim = self._unbacked_claim(reply, turn)
+        if claim is not None:
+            # It said it did something and nothing did (claims.py): put it right now, and keep the
+            # correction in the history so the next turn doesn't build on it.
+            line = said(f"claimed_{claim}" if claim in ("show", "remind") else "claimed_did", lang.code)
+            await self.sink.say(line, lang, token)
+            reply = f"{reply.rstrip()}\n\n{line}"
+            self.telemetry.log("claimed_action", kind=claim, route=decision.route,
+                               tools_offered=bool(offered_tool_names))
         self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
         if self.memory.enabled and self.settings.get("memory.keep_conversation", True):
             self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
             self.memory.save()
-        if self.standin is not None and self.standin.save and not token.cancelled:
+        if self.standin is not None and self.standin.save and not token.cancelled and claim is None:
+            # (A false claim isn't kept as an answer for the stand-in to learn from.)
             self._standin_executor.submit(self.standin.add, text, reply, route=decision.route, lang=lang.code,
                                           provider=self.llm.last_provider or "",
                                           session=str(getattr(self.telemetry, "session_id", "") or ""))
-        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(reply))
+        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(reply),
+                  **({"unbacked_claim": claim} if claim else {}))
         turn.finish(kind="chat", provider=self.llm.last_provider, route=decision.route, language=lang.code,
-                    chars=len(reply), cancelled=token.cancelled, **_script_slips(reply))
+                    chars=len(reply), cancelled=token.cancelled, **_script_slips(reply),
+                    **({"unbacked_claim": claim} if claim else {}))
         return reply
+
+    def _unbacked_claim(self, reply: str, turn: Turn) -> str | None:
+        """The action a plain reply says was done (claims.py), when nothing backs it; else None.
+
+        Backed: a tool ran this turn; for "show", something is in the window now; for "remind", a
+        reminder is waiting; for the rest, a tool did something last turn ("thanks" -> "You're
+        welcome, I've opened it"). The 6 Dec reply had none of these: no tools that turn, an empty
+        window, and "The board is now displayed"."""
+        kind = claimed_action(reply)
+        if kind is None or _acted(turn):
+            return None
+        if kind == "show":
+            return None if self.panel else kind
+        if kind == "remind":
+            try:
+                waiting = bool(self.reminders is not None and self.reminders.pending())
+            except Exception:  # noqa: BLE001 - can't tell, so don't say it wasn't done
+                waiting = True
+            return None if waiting else kind
+        return None if self._acted_last_turn else kind
 
     # ---- your stand-in model (standin/, docs/TRAINING_STANDIN.md) --------------------------------
     def _make_standin(self):

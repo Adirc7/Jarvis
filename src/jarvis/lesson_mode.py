@@ -91,9 +91,14 @@ SHOW_IT = re.compile(
     r"(?:\s+(?:it|that|this|please|visually|in 3d|in three d|on (?:the )?(?:screen|window)|to me|for me|now|then))*$")
 SHOW_IT_SI = {"pennanna", "penanna", "eka pennanna", "meka pennanna", "පෙන්නන්න", "ඒක පෙන්නන්න", "මේක පෙන්නන්න",
               "පෙන්වන්න", "ඒක පෙන්වන්න"}
+# 6 Dec: "Would you like me to display that visual now?" wasn't seen as an offer, so "yes please" went to
+# the model with no tools, and it said "The board is now displayed" with nothing shown.
 OFFERED = re.compile(
-    r"(?:want|shall|should|would you like|like|may)\b[^?.!]{0,40}?\b(?:show|visuali[sz]e|draw|animate|simulate|"
-    r"demonstrate|see it|see this|see that)\b[^?]{0,80}\?\s*$|(?:පෙන්නන්න|පෙන්වන්න)[^?]{0,30}\?\s*$",
+    r"(?:want|shall|should|would you like|like|may|can i|could i)\b[^?.!]{0,40}?\b(?:show|display|"
+    r"visuali[sz]e|draw|animate|simulate|demonstrate|illustrate|sketch|plot|see it|see this|see that|"
+    r"put (?:it|this|that) on|open (?:a |the )?(?:lesson|board|visual)|"
+    r"(?:a |the )?(?:diagram|visual|animation|simulation|picture|illustration|lesson))\b[^?]{0,80}\?\s*$|"
+    r"(?:පෙන්නන්න|පෙන්වන්න)[^?]{0,30}\?\s*$",
     re.IGNORECASE)
 YES_WORDS = {"yes", "yeah", "yep", "yup", "ya", "yah", "sure", "ok", "okay", "alright", "please", "definitely",
              "absolutely", "course", "ow", "ou", "ov", "hari", "ha", "හා", "ඔව්", "හරි", "ඔව", "pennanna",
@@ -231,7 +236,19 @@ class LessonMode:
     def _visual_offered(self, text: str, route: str) -> bool:
         """Offer show_lesson to the model this turn? Only with a window to show it in."""
         return self.view is not None and (route in ("teach", "maths") or bool(VISUAL_WORDS.search(text))
-                                          or self.panel == "lesson")
+                                          or self.panel == "lesson" or self._yes_to_last_explanation(text))
+
+    def _asks_to_see(self, text: str) -> bool:
+        """The user wants to see it: words for showing (even half heard: Whisper wrote "show
+        individualizing" for "show visualizing", 6 Dec), or a yes right after an explanation."""
+        return bool(VISUAL_WORDS.search(text)) or self._yes_to_last_explanation(text)
+
+    def _yes_to_last_explanation(self, text: str) -> bool:
+        """"Yes please" just after an explanation: its last line may offer a visual in words OFFERED
+        doesn't know, so the model gets show_lesson and can keep its word."""
+        last = self.history[-1] if self.history else None
+        return (self._teachable is not None and said_yes(text) and last is not None
+                and last.get("role") == "assistant" and last.get("content") == self._teachable[1])
 
     async def _lesson_from_tool(self, arguments: str, text: str, turn, token) -> str:
         """The model called show_lesson."""
