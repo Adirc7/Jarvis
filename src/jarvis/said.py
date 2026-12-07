@@ -42,6 +42,24 @@ LINES: dict[str, dict[str, str]] = {
         "si": "සමාවෙන්න, උත්තරේ මැද්දෙදි කනෙක්ෂන් එක කැඩුණා. ආයෙත් අහන්න.",
         "ta": "மன்னிக்கவும், என் பதிலின் நடுவில் இணைப்பு துண்டிக்கப்பட்டது. மீண்டும் கேளுங்கள்.",
     },
+    # The computer was short of memory for a speech model (voice/stt.py, SpeechMemoryError). 8 Dec:
+    # Friday went quiet and only the console said why. After a request, and right after a switch.
+    "stt_no_memory": {
+        "en": "Sorry, I couldn't hear that: the computer is short of memory, so my speech recognition "
+              "wouldn't load. Close a few apps and say it again.",
+        "si": "සමාවෙන්න, මට ඒක ඇහුණේ නෑ. කොම්පියුටර් එකේ මෙමරි මදි නිසා කතාව අඳුරගන්න මොඩල් එක ලෝඩ් "
+              "වුණේ නෑ. ඇප්ස් ටිකක් වහලා ආයෙත් කියන්න.",
+        "ta": "மன்னிக்கவும், அதைக் கேட்க முடியவில்லை: கணினியில் நினைவகம் போதவில்லை, அதனால் பேச்சு "
+              "அறிதலை ஏற்ற முடியவில்லை. சில செயலிகளை மூடிவிட்டு மீண்டும் சொல்லுங்கள்.",
+    },
+    "stt_no_memory_switch": {
+        "en": "The computer is short of memory, so I couldn't load the speech model for this language. "
+              "Close a few apps before you talk to me, or I won't hear you.",
+        "si": "කොම්පියුටර් එකේ මෙමරි මදි නිසා සිංහල කතාව අඳුරගන්න මොඩල් එක ලෝඩ් වුණේ නෑ. මට කතා කරන්න "
+              "කලින් ඇප්ස් ටිකක් වහන්න, නැත්නම් මට ඇහෙන්නේ නෑ.",
+        "ta": "கணினியில் நினைவகம் போதவில்லை, அதனால் இந்த மொழிக்கான பேச்சு மாதிரியை ஏற்ற முடியவில்லை. "
+              "என்னிடம் பேசும் முன் சில செயலிகளை மூடுங்கள், இல்லையென்றால் எனக்குக் கேட்காது.",
+    },
     # The model said it did something nothing did (claims.py): put right at once, never left standing.
     "claimed_show": {
         "en": "Sorry, I didn't actually put anything on the screen just then. Say \"show me\" and I'll do it properly.",

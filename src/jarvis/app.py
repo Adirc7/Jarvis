@@ -83,6 +83,7 @@ from .tools.mcp import McpTools
 from .tools.python_runner import PythonTools
 from .tools.web import TOOL_SPECS, WebTools
 from .voice.sink import TextSink
+from .voice.stt import SpeechMemoryError
 
 HISTORY_TURNS = 12
 _PREFERENCE_TURN = ContextVar("jarvis_preference_turn", default=None)
@@ -542,6 +543,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self._round = None                     # a /mood round being recorded (perception/emotion.LabelRound)
         self._heard_this_turn = None           # the hint for the reply being made now
         self._turn_lock = asyncio.Lock()      # one request at a time, in the order they came
+        self._memory_warnings: set[asyncio.Task] = set()   # "short of memory" lines waiting their turn
         self._active_turns: set[asyncio.Task] = set()
         self._ollama = ManagedOllama()
         self._ollama_start = None
@@ -679,7 +681,31 @@ class App(LessonMode, ExploreMode, ProblemMode):
             ears = getattr(self.transcriber, "prepare", None)
             if ears is not None and getattr(self, "_stt_executor", None) is not None:
                 # its own speech model (Sinhala's), loaded now rather than on the first question
-                self.bus.loop.run_in_executor(self._stt_executor, ears, self.lang.current)
+                lang = self.lang.current
+                ready = self.bus.loop.run_in_executor(self._stt_executor, ears, lang)
+                ready.add_done_callback(lambda done: self._speech_model_ready(done, lang))
+
+    def _speech_model_ready(self, done: asyncio.Future, lang) -> None:
+        """After a switch: if the new language's speech model couldn't load for lack of memory, say so
+        now, before the user talks to a Friday who can't hear (8 Dec)."""
+        if done.cancelled() or done.exception() is not None or not isinstance(done.result(), SpeechMemoryError):
+            return
+        self.out(f"[stt] {lang.name}'s speech model couldn't load: {done.result()}")
+        task = self.bus.loop.create_task(self._warn_no_memory(lang))
+        self._memory_warnings.add(task)
+        task.add_done_callback(self._memory_warnings.discard)
+
+    async def _warn_no_memory(self, lang) -> None:
+        async with self._turn_lock:                       # after the switch's own reply
+            if self.lang.current.code != lang.code or self.state.mode is Mode.LISTENING:
+                return                                    # gone on, or talking: their request says it
+            await self._say_short_of_memory("stt_no_memory_switch")
+
+    async def _say_short_of_memory(self, key: str, token: CancelToken | None = None) -> None:
+        lang = self.lang.current
+        line = said(key, lang.code)
+        self._show("action", tool="speech", status="failed", text=line)
+        await self.sink.say(line, lang, token or self.state.token())
 
     def system_prompt(self, question: str = "") -> str:
         prompt = self.persona.system_prompt(
@@ -2498,6 +2524,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self.out(f"[speech recognition failed] {exc}")
             self.state.mode = Mode.IDLE
             turn.fail("speech_to_text", exc, kind="stt_error")
+            if isinstance(exc, SpeechMemoryError):   # 8 Dec: Friday went quiet and only the console said why
+                await self._say_short_of_memory("stt_no_memory", token)
             return None
         turn.mark("stt_done")
         turn.context.input_chars = len(result.text)

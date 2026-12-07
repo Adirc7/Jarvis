@@ -2693,3 +2693,57 @@ answers, Jarvis says why and when to ask again ("My free models have used
 up their limits for now. One is free again in about 5 minutes."), with no
 hint to start Ollama. If Ollama is the only model set up, it is still
 asked.
+
+## 2026-12-08: when there's no memory for Friday's ears, she says so
+
+Adhi asked Friday something in Sinhala. Nothing came back: no answer, no
+sound, nothing in the window. The console showed why:
+
+```
+[stt] CUDA load failed (mkl_malloc: failed to allocate memory); using CPU
+[stt] Speech recognition failed on the graphics card (RuntimeError); moving Whisper to the CPU.
+[speech recognition failed] mkl_malloc: failed to allocate memory
+```
+
+Friday's speech model is Whisper large-v3 fine-tuned on Sinhala (3 GB),
+loaded when Jarvis switches to Sinhala. The laptop's commit memory was
+nearly used up (7.0 of 23.6 GB free with Jarvis closed, and Jarvis in voice
+mode takes about 6 GB), so the load failed. Three things made it worse:
+
+- **The CPU fallback can't help.** A load onto the graphics card reads the
+  model through ordinary memory first. `mkl_malloc` failing means that
+  memory ran out, and the CPU copy needs as much again and keeps it. So the
+  fallback failed too.
+- **Whisper stayed on the CPU** for the rest of the session, so speech
+  would be slow even after memory was freed.
+- **Only the console said anything.** The turn ended quietly, so it looked
+  as if Friday didn't understand Sinhala.
+
+What changed:
+
+- `voice/stt.py`: `short_of_memory(exc)` tells the computer's memory
+  ("host": `mkl_malloc`, `bad allocation`, `MemoryError`, the paging file)
+  from the graphics card's ("gpu": `CUDA ... out of memory`,
+  `CUBLAS_STATUS_ALLOC_FAILED`). On "host", `load_whisper` no longer tries
+  the CPU, and `Transcriber.transcribe` doesn't move Whisper there. It
+  raises `SpeechMemoryError`, keeps nothing, and the next request tries
+  again. A graphics card failure, or its own memory running out, still
+  moves Whisper to the CPU as before. The console line no longer says "on
+  the graphics card", because the model may already have been on the CPU.
+- `app.py`: a voice turn that fails this way says why, in the current
+  language, and shows it in the window's action list. The line is in
+  `said.py` as `stt_no_memory`; Friday's version starts "සමාවෙන්න, මට ඒක
+  ඇහුණේ නෑ".
+- **On a switch:** the new language's model already loaded in the
+  background, but a failure was only logged. If it fails for lack of
+  memory, Friday now says so as soon as the switch's own reply is done
+  (`stt_no_memory_switch`), before you speak to her. She doesn't if you've
+  switched back meanwhile or are already talking.
+- `warm_up`: if a model doesn't fit at start-up, Jarvis still starts and
+  says it will try again when you speak.
+
+Tests: `tests/test_speech_memory.py`.
+
+Not changed: how much memory Jarvis needs. With Edge, the ChatGPT and
+Claude apps, Teams and SQL Server open, there isn't room for the Sinhala
+model. Closing some of them before switching to Friday is still the fix.
