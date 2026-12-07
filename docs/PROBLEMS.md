@@ -81,7 +81,7 @@ sheet with several questions: pick one in the window.
 | quantum (hydrogen) | levels, a transition's photon and its colour, radial probability | 3 → 2: 656.1 nm, red (H-alpha) |
 | qcircuit | a circuit stepped gate by gate: probabilities (coloured by phase), Bloch spheres | Bell state 50/50, no Bloch direction; RY(π/2) to +x; Toffoli |
 | minkowski | light cones, a moving frame's axes and grid, events in both frames, lines of simultaneity, proper times | γ = 1.25 at 0.6c; the twins: 6 years against 10 |
-| black_hole | horizon, photon sphere, innermost stable orbit, curved space, Hawking temperature | the Sun: 2954 m, 6.17 × 10⁻⁸ K |
+| black_hole | horizon, photon sphere, innermost stable orbit, curved space, Hawking temperature, radiation (pairs) and lifetime | the Sun: 2954 m, 6.17 × 10⁻⁸ K |
 | matrix | the plane bent by a 2x2 matrix, eigenvectors, the determinant as an area | [[2, 1], [1, 2]]: λ = 1, 3, det 3 |
 | distribution | normal, t, χ², exponential, uniform, binomial, Poisson: a probability as an area | ±1.96, t(5) ±2.571, χ²(3) 7.815: 0.95 |
 | montecarlo | random points and the estimate converging (π, an integral) | within 0.1 of π for 4000 points |

@@ -10,10 +10,12 @@ answers from it, naming its sources (app.py, KNOWLEDGE_NOTES).
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ..knowledge.files import FileFinder, read_text
+from ..knowledge.grounding import from_page, from_papers
 from ..knowledge.mathcheck import TASKS, MathError, check, sample
 from ..knowledge.news import THEMES, NewsDesk, Story, for_the_model
 from ..knowledge.news_map import save_map
@@ -262,12 +264,14 @@ class InfoTools:
     def _look_up(self, args: Args) -> Result:
         page = self.research.wikipedia(args["query"], args.get("language", "en"))
         return Result(True, f"Looked up {args['query']}.",
-                      data={"for_model": page_for_the_model(page, args["query"]), "kind": "research"})
+                      data={"for_model": page_for_the_model(page, args["query"]), "kind": "research",
+                            "sources": [asdict(s) for s in from_page(page)]})     # a lesson can rest on it
 
     def _find_papers(self, args: Args) -> Result:
         papers = self.research.papers(args["query"], args.get("since_year"), int(args.get("limit", 5)))
         return Result(True, f"Found {len(papers)} papers.",
-                      data={"for_model": papers_for_the_model(papers, args["query"]), "kind": "research"})
+                      data={"for_model": papers_for_the_model(papers, args["query"]), "kind": "research",
+                            "sources": [asdict(s) for s in from_papers(papers, 3)]})
 
     # ---- maths ------------------------------------------------------------------------
     def _check_maths(self, args: Args) -> Result:

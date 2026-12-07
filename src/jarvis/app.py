@@ -56,6 +56,7 @@ from .events import (
 )
 from .greeting import FULL, Greeter, Presence, fill, greeting_kind
 from .killswitch import HotkeyListener, Once
+from .knowledge.grounding import Source
 from .knowledge.world_weather_map import supports_layers
 from .language import LanguageManager, normalize, stray_letters
 from .lesson_mode import GROUP_NOTE as LESSON_NOTE
@@ -1841,6 +1842,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         lang = self.lang.current
         done = None
         fetched: list[tuple[str, str]] = []                 # (kind, data for the model)
+        found: list[Source] = []                             # the same, as sources a lesson can rest on and show
         lesson_call = problem_call = None
         for call in calls:
             if token.cancelled:
@@ -1869,6 +1871,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 data = outcome.result.data if outcome.result is not None else {}
                 if outcome.acted and data.get("for_model"):
                     fetched.append((data.get("kind", "research"), data["for_model"]))
+                    found.extend(Source(**s) for s in data.get("sources", []) if isinstance(s, dict)
+                                 and set(s) == {"kind", "title", "url", "text"})
                 elif outcome.status == "refused":
                     # The model's arguments didn't check out (a slip): answer in words rather than say
                     # "I can't do that one" to a question that has an answer.
@@ -1969,6 +1973,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 if result is not None and result.article is not None:
                     article = result.article
                     fetched.append(("web", self._web_article_block(article)))
+                    found.append(Source("web", f"{article.source}: {article.title}"[:160], article.url,
+                                        " ".join(article.text.split())[:1100]))
                     self._show("action", tool="web_read", status="done",
                                text=f"Read {article.source}: {article.title}")
             else:
@@ -1986,7 +1992,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         if lesson_call is not None and not token.cancelled:
             self.telemetry.log("model_tool", name="show_lesson", ok=True, arguments=lesson_call.arguments[:200])
             turn.step(TurnStage.TOOL, name="show_lesson")
-            return await self._lesson_from_tool(lesson_call.arguments, text, turn, token)
+            return await self._lesson_from_tool(lesson_call.arguments, text, turn, token, found=found)
         if fetched and not token.cancelled:
             if all(kind == "matlab" for kind, _ in fetched):
                 route = "teach"                     # explaining what MATLAB did is teaching, not writing code

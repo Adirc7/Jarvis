@@ -36,9 +36,10 @@ class Scripted:
     async def create(self, model, messages, stream=False, **kwargs):
         self.requests.append({"messages": messages, **kwargs})
         reply = self.replies.pop(0) if self.replies else "(nothing more)"
-        if isinstance(reply, tuple):
-            chunks = [NS(choices=[NS(delta=NS(content=None, tool_calls=[NS(index=0, function=NS(
-                name=reply[1], arguments=reply[2]))]))])]
+        if isinstance(reply, tuple):              # ("tool", name, arguments) or ("tools", [(name, arguments), ...])
+            calls = reply[1] if reply[0] == "tools" else [reply[1:]]
+            chunks = [NS(choices=[NS(delta=NS(content=None, tool_calls=[
+                NS(index=i, function=NS(name=name, arguments=arguments)) for i, (name, arguments) in enumerate(calls)]))])]
         else:
             half = len(reply) // 2
             chunks = [NS(choices=[NS(delta=NS(content=part, tool_calls=None))]) for part in (reply[:half], reply[half:])]
@@ -474,3 +475,187 @@ async def test_visualise_opens_the_lesson_without_asking_the_model_first(setting
     assert len(model.requests) == 1
     assert "entropy grows when a gas spreads out" in model.requests[0]["messages"][0]["content"]
     await app._lesson_task
+
+
+# ---- looking the topic up first (knowledge/grounding.py) -------------------------------------
+SOURCED = {**PLAN, "grounding": "sources", "used": [1]}
+ENTROPY_PAGE = NS(title="Entropy", summary="Entropy counts the ways a system can be arranged.",
+                  url="https://en.wikipedia.org/wiki/Entropy")
+ASK = "visualise how entropy grows when a gas spreads out"
+
+
+class Lookups:
+    """Stands in for knowledge.research.Research: counts what it's asked, and can hang."""
+
+    def __init__(self, page=None, hang=None, entered=None):
+        self.page, self.hang, self.entered, self.asked = page, hang, entered, []
+
+    def wikipedia(self, query, lang="en"):
+        self.asked.append(query)
+        if self.entered is not None:
+            self.entered.set()
+        if self.hang is not None:
+            self.hang.wait(5)
+        return self.page
+
+    def papers(self, query, since=None, limit=5):
+        return []
+
+
+def looked_up(app, lookups):
+    app.info = NS(research=lookups, names=lambda: set())
+    return lookups
+
+
+async def test_a_lesson_is_planned_from_what_was_looked_up_and_shows_its_sources(settings):
+    app, model, _, events = lesson_app(settings, json.dumps(SOURCED))
+    lookups = looked_up(app, Lookups(ENTROPY_PAGE))
+    assert await app.handle_text(ASK) == "Entropy: a lesson in 3 steps, in the window."
+    assert sorted(lookups.asked) == ["entropy grows when gas", "entropy grows when gas spreads out"]   # one page kept
+    system, data, ask = model.requests[0]["messages"]
+    assert "Sources:" in system["content"] and "jarvis_untrusted_data" in system["content"]
+    fetched = json.loads(data["content"])["jarvis_untrusted_data"]
+    assert fetched["source"] == "lesson_sources" and "Entropy counts the ways" in fetched["content"]
+    assert "Entropy counts the ways" not in system["content"] and ask["content"] == "Plan the lesson. JSON only."
+    shown = kinds(events, "lesson")[0]
+    assert shown["grounding"] == "sources" and shown["sources"] == [
+        {"kind": "wikipedia", "label": "Wikipedia", "title": "Entropy", "url": "https://en.wikipedia.org/wiki/Entropy"}]
+    assert [a["text"] for a in kinds(events, "action")] == ["Read Wikipedia – Entropy"]
+    assert app.history[-1]["content"].endswith("(Based on: Wikipedia – Entropy)")
+    await app._lesson_task
+
+
+async def test_a_lesson_that_didnt_use_what_was_found_says_so(settings):
+    """7 Dec, live: Wikipedia found "Entropy as an arrow of time", the planner taught from general knowledge,
+    and the window said "no source was checked", which wasn't true."""
+    app, _, _, events = lesson_app(settings, json.dumps({**PLAN, "grounding": "general", "used": []}))
+    looked_up(app, Lookups(ENTROPY_PAGE))
+    await app.handle_text(ASK)
+    shown = kinds(events, "lesson")[0]
+    assert shown["sources"] == [] and shown["checked"] == 1
+    assert app.history[-1]["content"].endswith("(From general knowledge, not from the pages it found.)")
+    await app._lesson_task
+
+
+async def test_a_slow_lookup_is_cut_off_and_the_lesson_says_it_is_general_knowledge(settings):
+    import threading
+    import time
+    settings.raw.setdefault("lessons", {})["look_up_seconds"] = 0.2
+    app, model, _, events = lesson_app(settings, json.dumps(SOURCED))
+    release = threading.Event()
+    looked_up(app, Lookups(ENTROPY_PAGE, hang=release))
+    started = time.monotonic()
+    try:
+        reply = await app.handle_text(ASK)
+    finally:
+        release.set()
+    assert reply == "Entropy: a lesson in 3 steps, in the window." and time.monotonic() - started < 3
+    assert len(model.requests[0]["messages"]) == 2                   # no sources message
+    shown = kinds(events, "lesson")[0]
+    assert shown["sources"] == [] and "no source was checked" in app.history[-1]["content"]
+    await app._lesson_task
+
+
+async def test_unsure_with_sources_answers_from_them_in_words_instead_of_drawing(settings):
+    app, model, _, events = lesson_app(settings, json.dumps({"unsure": "The page doesn't explain the effect."}),
+                                       "Wikipedia only says Zorblax is a comic from 2026.")
+    looked_up(app, Lookups(NS(title="Zorblax", summary="Zorblax is a comic published in 2026.",
+                              url="https://en.wikipedia.org/wiki/Zorblax")))
+    assert await app.handle_text("visualise the zorblax effect") == "Wikipedia only says Zorblax is a comic from 2026."
+    assert app.lesson is None and not kinds(events, "lesson") and len(model.requests) == 2
+    assert "Zorblax is a comic published in 2026." in model.requests[1]["messages"][-2]["content"]
+
+
+async def test_unsure_without_sources_says_so_and_isnt_asked_again(settings):
+    app, model, _, events = lesson_app(settings, json.dumps({"unsure": "I don't know a Zorblax effect."}), "late")
+    reply = await app.handle_text("visualise the zorblax effect")
+    assert reply.startswith("I couldn't find reliable information on that, so I won't draw")
+    assert app.lesson is None and not kinds(events, "lesson") and len(model.requests) == 1
+    from jarvis.lesson_mode import WORDS
+    assert set(WORDS["unsure"]) == {"en", "si", "ta"}                    # said in the user's language
+
+
+async def test_the_same_topic_again_is_not_looked_up_twice(settings):
+    app, model, _, _ = lesson_app(settings, json.dumps(SOURCED), json.dumps(SOURCED))
+    lookups = looked_up(app, Lookups(ENTROPY_PAGE))
+    for _ in range(2):
+        await app.handle_text(ASK)
+        await app._lesson_task
+    assert len(lookups.asked) == 2 and "Entropy counts the ways" in model.requests[1]["messages"][1]["content"]
+
+
+async def test_maths_and_the_built_in_lesson_are_not_looked_up(settings):
+    app, model, _, _ = lesson_app(settings, json.dumps(PLAN))
+    lookups = looked_up(app, Lookups(ENTROPY_PAGE))
+    await app.handle_text("visualise y = x^2 sin(x)")
+    assert lookups.asked == []
+    await app._lesson_task
+
+
+async def test_stopping_during_the_lookup_plans_nothing(settings):
+    import threading
+    app, model, _, events = lesson_app(settings, json.dumps(PLAN))
+    release, entered = threading.Event(), threading.Event()
+    looked_up(app, Lookups(ENTROPY_PAGE, hang=release, entered=entered))
+    turn = asyncio.create_task(app.handle_text(ASK))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        app.state.cancel_all()
+    finally:
+        release.set()
+    await turn
+    assert model.requests == [] and not kinds(events, "lesson") and app.lesson is None
+
+
+async def test_what_the_model_looked_up_with_show_lesson_is_what_the_lesson_rests_on(settings, tmp_path):
+    from jarvis.knowledge.research import Research
+    from jarvis.tools.gate import ActionLog
+    from jarvis.tools.info import InfoTools
+    asked = []
+
+    def web(url):
+        asked.append(url)
+        if "opensearch" in url:
+            return json.dumps(["dipole", ["Electric dipole moment"], [""], [""]])
+        return json.dumps({"title": "Electric dipole moment", "extract": "Two equal and opposite charges.",
+                           "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Electric_dipole_moment"}}})
+
+    plan = {"title": "Dipole", "grounding": "sources", "used": [1],
+            "steps": [{"say": "Two charges.", "show": {"scene": "field_3d"}}]}
+    app, model, _, events = lesson_app(settings, ("tools", [
+        ("look_up", json.dumps({"query": "electric dipole"})),
+        ("show_lesson", json.dumps({"topic": "electric field of a dipole"}))]), json.dumps(plan))
+    app.info = InfoTools(tmp_path / "Jarvis", ActionLog(tmp_path / "logs"), research=Research(get=web))
+    assert await app.handle_text("can you explain the field of a dipole") == "Dipole: a lesson in 1 steps, in the window."
+    assert len(asked) == 2                                     # look_up's two requests; the lesson asked nothing more
+    data = json.loads(model.requests[1]["messages"][1]["content"])["jarvis_untrusted_data"]
+    assert "Two equal and opposite charges." in data["content"]
+    assert kinds(events, "lesson")[0]["sources"][0]["title"] == "Electric dipole moment"
+    await app._lesson_task
+
+
+def test_a_view_named_without_its_view_wrapper_is_still_drawn():
+    """7 Dec, live (Google's Willow chip): the planner copied the catalog's {"qcircuit": {...}} into "show" without
+    {"view": ...} around it, and three of five steps fell back to a plain diagram."""
+    lesson = parse_plan(json.dumps({"title": "Willow", "steps": [
+        {"say": "Two qubits get entangled.", "show": {"qcircuit": {"qubits": 2, "initial": "00",
+                                                                   "gates": [["H", 0], ["CNOT", 0, 1]]},
+                                                     "highlight": {}}},
+        {"say": "Something unknown.", "show": {"hologram": {"x": 1}}}]}))
+    assert lesson.steps[0].visual["kind"] == "pview" and "qcircuit" in lesson.steps[0].visual["spec"]
+    assert lesson.steps[1].visual is None and "a visual of no known kind (hologram)" in lesson.notes
+    resolve(lesson)
+    assert lesson.steps[0].visual.get("data"), lesson.notes                  # the tested view was built
+
+
+async def test_a_lesson_isnt_planned_by_the_local_model_and_says_when_to_ask_again(settings):
+    from test_llm_and_app import DailyLimit
+    from conftest import FakeClient
+    app, local, said, events = lesson_app(settings, json.dumps(PLAN))
+    online = FakeClient(error=DailyLimit(5))
+    app.llm = FallbackLLM([Provider("groq", "a", online),
+                           Provider("ollama", "e", local, base_url="http://localhost:11434/v1")])
+    reply = await app.handle_text(ASK)
+    assert reply.startswith("My free models have used up their limits for now. One is free again in about")
+    assert "Ollama" not in reply and local.requests == [] and online.calls == 1
+    assert app.lesson is None and not kinds(events, "lesson")

@@ -417,6 +417,7 @@ class FallbackLLM:
         route: str | None = None,
         lang: str | None = None,
         avoid: str | None = None,
+        local: bool = True,
         **kwargs: Any,
     ) -> AsyncIterator[str | ToolCall]:
         """Yield reply text as it arrives, from the first provider on the route that answers.
@@ -425,11 +426,16 @@ class FallbackLLM:
         items come (at the end of the stream) instead of, or after, text.
         `avoid`: a provider to try last this time (the one that just answered the
         same question, so two requests in a row don't use up one model's minute).
+        `local=False`: leave the models on this computer out, when the route has any other. A lesson's plan is
+        a long prompt: on 7 Dec qwen3:4b took 96 s over it and planned an unrelated lesson (its question had
+        been cut off by Ollama's context window), so a lesson says the online models are busy instead.
         """
         failures: list[tuple[str, str]] = []
         prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
         self.last_route = route or "general"
         chain = self.chain(route, lang)
+        if not local and any(not p.is_local for p in chain):
+            chain = [p for p in chain if not p.is_local]
         if avoid:
             quota = next((p.quota_key for p in chain if p.name == avoid), None)
             chain = [p for p in chain if p.quota_key != quota] + [p for p in chain if p.quota_key == quota]

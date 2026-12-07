@@ -154,6 +154,16 @@ size = [1280, 820]
 # Closing the window stops Jarvis, like any app (only with style = "app").
 quit_when_closed = true
 
+[lessons]
+# Before a visual lesson is planned, Jarvis looks its topic up (src/jarvis/knowledge/grounding.py):
+# Wikipedia always, OpenAlex for research questions, and the web search when it's set up ([tools]) and
+# the topic sounds new or Wikipedia has nothing. The lesson is then built on what was found, and the
+# window shows its sources. Only the topic's words are sent, as with look_up. false: plan from the
+# model's own knowledge, as before.
+look_up = true
+# All the lookups together may take this long; they run while Jarvis says "Let me draw that for you".
+look_up_seconds = 4.0
+
 [explore]
 # The 3D explorer's hand limits (docs/EXPLORE.md, "Tune it to your hand"). The side panel shows your
 # "spread" (fingertips from the wrist, in hand sizes) and "pinch" (thumb tip to index tip): set open_fist

@@ -18,20 +18,29 @@
 <script defer src="/problem.js"></script>
 <script defer src="/orb.js"></script>
 <style>
-/* Two themes. Dark is Jarvis's own; light borrows OpenJarvis's cyan (#0891b2). The panel over the orb (map,
-   board, lesson, 3D, problem) stays dark in both: lesson.js, explore.js and problem.js draw for a dark page. */
-:root, :root[data-theme="light"] #panel {
+/* Two themes. Dark is Jarvis's own; light borrows OpenJarvis's cyan (#0891b2). The panels over the orb (board,
+   lesson, 3D, problem) draw with these same colours, read by lesson.js, explore.js and problem.js (6 Dec: they
+   used to stay dark in both). The second line of each block is for those drawings: --strong is the brightest
+   ink (a highlighted value), --ghost a faded copy of a curve, --grid axes and outlines, --ground roads and
+   floors, --off a mark not reached yet, --fill a highlighted row. Keep them #rrggbb: the drawings add alpha. */
+:root {
   color-scheme:dark;
   --bg:#03070d; --panel:#091522; --line:#12314a; --text:#eaf5ff; --muted:#8fa7ba; --cyan:#4de1ff;
   --amber:#ffb43b; --teal:#4ce2c4; --green:#64efb7; --red:#ff766f;
   --btn:#12314a; --btn-line:#1c4766; --card:#050d17; --rule:#0e2235; --hover:#0a1a2a; --code:#03070d;
-  --scrim:#03070dcc; --tip:#03070dee; --shadow:#0009; --ring:#00e5ff22; --field:#091522; }
+  --scrim:#03070dcc; --tip:#03070dee; --shadow:#0009; --ring:#00e5ff22; --field:#091522;
+  --violet:#b48cff; --pink:#ff7eb6; --strong:#ffffff; --soft:#d6e7f5; --ghost:#2a6f8f; --grid:#2a5878;
+  --ground:#0b1622; --off:#35506a; --fill:#12314a; --well:#050c14;
+  --hint-bg:#1a1508; --hint-text:#f2e3c4; --ok-line:#2f6b55; --ok-bg:#08180f; --warn-line:#6b5a2f; }
 :root[data-theme="light"] {
   color-scheme:light;
   --bg:#f6f8fa; --panel:#ffffff; --line:#d5dee6; --text:#0f1b26; --muted:#5b6b78; --cyan:#0891b2;
   --amber:#b45309; --teal:#0f766e; --green:#15803d; --red:#dc2626;
   --btn:#eef3f7; --btn-line:#c9d5df; --card:#f3f6f9; --rule:#e5ebf0; --hover:#eef6fa; --code:#f3f6f9;
-  --scrim:#f6f8facc; --tip:#ffffffee; --shadow:#0f1b2630; --ring:#0891b233; --field:#ffffff; }
+  --scrim:#f6f8facc; --tip:#ffffffee; --shadow:#0f1b2630; --ring:#0891b233; --field:#ffffff;
+  --violet:#7c3aed; --pink:#db2777; --strong:#0b1620; --soft:#243746; --ghost:#8bbdd0; --grid:#9fb4c4;
+  --ground:#e3e9ee; --off:#bcc8d2; --fill:#dcebf3; --well:#fbfcfd;
+  --hint-bg:#fff7e6; --hint-text:#78350f; --ok-line:#86c9a9; --ok-bg:#ecfdf3; --warn-line:#e0c48a; }
 :root { --orb-amber:#ffb43b; --orb-teal:#4ce2c4;          /* the orb keeps its colours in both themes */
         --display:"Chakra Petch", "Segoe UI", "Iskoola Pota", "Nirmala UI", system-ui, sans-serif;
         --mono:"IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
@@ -83,12 +92,20 @@ body.no-history #history { display:none; }
          position:relative; }
 #panel { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--bg); color:var(--text); z-index:5; }
 #panel[hidden] { display:none; }
-#panel .bar { display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid var(--line); }
+/* a narrow window wraps the bar into rows instead of squeezing a button onto two lines */
+#panel .bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:8px 12px; border-bottom:1px solid var(--line); }
 #panel .bar b { font-weight:500; letter-spacing:2px; color:var(--cyan); font-size:12px; text-transform:uppercase; }
-#panel .bar a, #panel .bar button { font-size:12px; color:var(--text); background:var(--btn);
+#panel .bar a, #panel .bar button { font-size:12px; color:var(--text); background:var(--btn); white-space:nowrap;
   border:1px solid var(--btn-line); border-radius:6px; padding:4px 10px; cursor:pointer; text-decoration:none; }
+#panel .bar a:hover, #panel .bar button:hover { border-color:var(--cyan); }
 #panel .bar .push { margin-left:auto; }
 #panel .bar .right { margin-left:auto; display:flex; gap:10px; align-items:center; }
+/* the lesson's Back / Pause / Next / Again: one control, joined */
+#panel .bar #lessonCtl:not([hidden]) { display:inline-flex; }
+#lessonCtl button { border-radius:0; margin-left:-1px; }
+#lessonCtl button:first-child { border-radius:6px 0 0 6px; margin-left:0; }
+#lessonCtl button:last-child { border-radius:0 6px 6px 0; }
+#lessonCtl button:hover, #lessonCtl button:focus-visible { position:relative; z-index:1; }
 #panel .bar #lessonCtl:not([hidden]) + .right { margin-left:10px; }
 body.wide main { grid-template-columns:0 minmax(0,1fr) 0; }
 body.wide main > aside, body.wide #history { display:none; }
@@ -150,7 +167,18 @@ body.dragging::after { content:"Drop a photo or PDF of a problem"; position:fixe
 #lessonFormula { padding:6px 14px 0; font-size:19px; overflow-x:auto; }
 #lessonFormula:empty { display:none; }
 #lessonSay { padding:10px 18px 2px; font-size:17px; line-height:1.5; min-height:3.2em; }
-#lessonDots { display:flex; gap:6px; padding:6px 18px 12px; flex-wrap:wrap; }
+#lessonFoot { display:flex; align-items:center; gap:8px 18px; flex-wrap:wrap; padding:6px 18px 12px; }
+#lessonDots { display:flex; gap:6px; flex-wrap:wrap; }
+/* where the lesson's facts came from: a cyan dot for sources it read, amber for the model's own knowledge */
+#lessonSources { margin:0 0 0 auto; max-width:min(64%, 620px); font-size:12px; line-height:28px; color:var(--muted);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#lessonSources:empty { display:none; }
+#lessonSources::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:8px;
+  vertical-align:1px; background:var(--cyan); }
+#lessonSources.general::before { background:var(--amber); }
+#lessonSources a { color:var(--text); text-decoration:none; border-bottom:1px solid var(--line); }
+#lessonSources a:hover, #lessonSources a:focus-visible { border-bottom-color:var(--cyan); outline:none; }
+@media (max-width: 720px) { #lessonSources { margin-left:0; max-width:100%; white-space:normal; line-height:1.45; } }
 #lessonDots button { width:28px; height:28px; border-radius:50%; border:1px solid var(--line); background:var(--panel);
   color:var(--muted); font-size:12px; cursor:pointer; padding:0; }
 #lessonDots button.seen { color:var(--text); border-color:var(--btn-line); }
@@ -364,7 +392,7 @@ aside > h2:first-child { margin-top:2px; }
         <div id="lessonStage"></div>
         <div id="lessonFormula"></div>
         <div id="lessonSay"></div>
-        <div id="lessonDots"></div>
+        <div id="lessonFoot"><div id="lessonDots"></div><p id="lessonSources"></p></div>
       </div>
       <div id="panelCap"></div>
     </div>
@@ -663,6 +691,9 @@ function setTheme(theme) {
   b.setAttribute("aria-pressed", String(light));
   b.title = light ? "Dark theme" : "Light theme"; b.setAttribute("aria-label", b.title);
   try { localStorage.setItem("jarvisTheme", light ? "light" : "dark"); } catch (err) {}
+  // The panels follow: the board, problem and 2D lessons by themselves (theme colours, read as they draw), the
+  // map page by its own "storage" event; a lesson's 3D scene or diagram is drawn again.
+  if (window.JarvisLesson && JarvisLesson.retheme) JarvisLesson.retheme();
 }
 $("themeBtn").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light"));
 setTheme(document.documentElement.dataset.theme);
@@ -897,9 +928,37 @@ function startLesson(d, at, playing) {
   const dots = $("lessonDots"); dots.textContent = "";
   d.steps.forEach((st, i) => { const b = el("button", "", String(i + 1)); b.type = "button";
     b.title = st.say.slice(0, 120); b.addEventListener("click", () => post({ lesson: "goto", step: i })); dots.append(b); });
+  lessonSources(d);
   JarvisLesson.start(d, { stage: $("lessonStage"), formula: $("lessonFormula"),
     onSketchError: (step, msg) => post({ sketch_error: msg, step }) });
   lessonStep({ id: d.id, i: at || 0, playing: !!playing });
+}
+// Under the lesson, where its facts came from: the sources it was planned from (Wikipedia, papers, the web),
+// or a note that it comes from the model's own knowledge. A built-in, tested lesson needs neither.
+function lessonSources(d) {
+  const box = $("lessonSources"); box.textContent = ""; box.className = ""; box.removeAttribute("title");
+  const list = (Array.isArray(d.sources) ? d.sources : []).filter(s => s && typeof s.title === "string" && s.title)
+    .slice(0, 4);
+  // A paper's title already names its authors and year, a web result its site: only Wikipedia needs naming,
+  // once for pages in a row ("Wikipedia: Google Quantum AI, Willow processor").
+  const named = s => s.kind === "wikipedia" ? `Wikipedia: ${s.title}` : s.title;
+  if (list.length) {
+    box.append(document.createTextNode("Based on "));
+    list.forEach((s, i) => {
+      const again = i > 0 && s.kind === "wikipedia" && list[i - 1].kind === "wikipedia";
+      if (i) box.append(document.createTextNode(again ? ", " : "; "));
+      const words = again ? s.title : named(s);
+      const link = /^https:\/\//.test(s.url || "");
+      const a = el(link ? "a" : "span", "", words);
+      if (link) { a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+      box.append(a);
+    });
+    box.title = list.map(named).join("\n");
+  } else if (d.grounding === "general") {
+    box.className = "general";
+    box.textContent = d.checked > 0 ? "From general knowledge, not from the pages it found."
+      : "From general knowledge; no source was checked.";
+  }
 }
 function lessonStep(e) {
   if (!lessonData || e.id !== lessonId || panel !== "lesson") return;   // the user went to the map: stay there
@@ -927,7 +986,10 @@ document.addEventListener("drop", ev => { document.body.classList.remove("draggi
 document.addEventListener("paste", ev => { const f = [...(ev.clipboardData || {}).files || []].find(x => x.type.startsWith("image/"));
   if (f) { ev.preventDefault(); sendProblemFile(f); } });
 
-const COLOURS = ["#4de1ff", "#ffb43b", "#b48cff"];
+// The board's colours are the theme's (CSS variables), so a graph changes with light/dark without being
+// redrawn. SVG attributes don't take var(), so fill and stroke go in the element's style instead.
+const COLOURS = ["var(--cyan)", "var(--amber)", "var(--violet)"];
+const svgSet = (e, k, v) => (k === "fill" || k === "stroke") ? e.style.setProperty(k, v) : e.setAttribute(k, v);
 function maths(el, tex) {
   if (window.katex) {
     try { katex.render(tex, el, { displayMode: true, throwOnError: false, trust: false }); return; } catch (err) {}
@@ -939,12 +1001,12 @@ const fmt = v => (v === null || v === undefined || !isFinite(v)) ? "?" : String(
 function hoverSvg(svg, cands) {
   if (!cands.length) return;
   const NS = "http://www.w3.org/2000/svg", vb = svg.viewBox.baseVal;
-  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) svgSet(e, k, v); return e; };
   const g = mk("g", { visibility: "hidden", "pointer-events": "none", class: "tip" });
-  const guide = mk("line", { stroke: "#8fa7ba", "stroke-dasharray": "3 4", y1: 0, y2: vb.height });
-  const dot = mk("circle", { r: 5, fill: "none", stroke: "#eaf5ff", "stroke-width": 2 });
-  const box = mk("rect", { rx: 6, fill: "#03070dee", stroke: "#1c4766" });
-  const text = mk("text", { fill: "#eaf5ff", "font-size": 13 });
+  const guide = mk("line", { stroke: "var(--muted)", "stroke-dasharray": "3 4", y1: 0, y2: vb.height });
+  const dot = mk("circle", { r: 5, fill: "none", stroke: "var(--text)", "stroke-width": 2 });
+  const box = mk("rect", { rx: 6, fill: "var(--tip)", stroke: "var(--btn-line)" });
+  const text = mk("text", { fill: "var(--text)", "font-size": 13 });
   g.append(guide, dot, box, text); svg.append(g);
   svg.addEventListener("mousemove", e => {
     const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
@@ -979,17 +1041,17 @@ function graph(plots) {
   const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("class", "plot");
   const add = (tag, attrs, text) => { const e = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text;
+    for (const [k, v] of Object.entries(attrs)) svgSet(e, k, v); if (text !== undefined) e.textContent = text;
     svg.append(e); return e; };
   const ticks = (a, b) => { const step = Math.pow(10, Math.floor(Math.log10((b - a) / 5 || 1)));
     const k = [1, 2, 5, 10].find(m => (b - a) / (step * m) <= 8) * step; const out = [];
     for (let v = Math.ceil(a / k) * k; v <= b + 1e-9; v += k) out.push(+v.toFixed(10)); return out; };
-  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "#12314a" });
-    add("text", { x: X(v), y: H - 12, fill: "#8fa7ba", "font-size": 12, "text-anchor": "middle" }, String(v)); }
-  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "#12314a" });
-    add("text", { x: L - 6, y: Y(v) + 4, fill: "#8fa7ba", "font-size": 12, "text-anchor": "end" }, String(v)); }
-  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "#3a5a75" });
-  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "#3a5a75" });
+  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "var(--line)" });
+    add("text", { x: X(v), y: H - 12, fill: "var(--muted)", "font-size": 12, "text-anchor": "middle" }, String(v)); }
+  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--line)" });
+    add("text", { x: L - 6, y: Y(v) + 4, fill: "var(--muted)", "font-size": 12, "text-anchor": "end" }, String(v)); }
+  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "var(--grid)" });
+  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "var(--grid)" });
   plots.forEach((p, i) => {
     let d = "", pen = false;
     for (const [x, y] of p.points) {
@@ -1028,16 +1090,16 @@ function figure2d(spec) {                 // curves (lines, markers), vector fie
   const py = (y1 - y0) * 0.06; y0 -= py; y1 += py;
   const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = y => T + (y1 - y) / (y1 - y0) * (H - T - B);
   const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("class", "plot");
-  const add = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e); return e; };
+  const add = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) svgSet(e, k, v); svg.append(e); return e; };
   const ticks = (a, b) => { const st = Math.pow(10, Math.floor(Math.log10((b - a) / 5 || 1))); const k = [1, 2, 5, 10].find(m => (b - a) / (st * m) <= 8) * st;
     const o = []; for (let v = Math.ceil(a / k) * k; v <= b + 1e-9; v += k) o.push(+v.toFixed(10)); return o; };
   const label = (v, log) => log ? "1e" + v : String(+v.toPrecision(6));
-  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "#12314a" });
-    const t = add("text", { x: X(v), y: H - 14, fill: "#8fa7ba", "font-size": 12, "text-anchor": "middle" }); t.textContent = label(v, lx); }
-  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "#12314a" });
-    const t = add("text", { x: L - 6, y: Y(v) + 4, fill: "#8fa7ba", "font-size": 12, "text-anchor": "end" }); t.textContent = label(v, ly); }
-  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "#3a5a75" });
-  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "#3a5a75" });
+  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "var(--line)" });
+    const t = add("text", { x: X(v), y: H - 14, fill: "var(--muted)", "font-size": 12, "text-anchor": "middle" }); t.textContent = label(v, lx); }
+  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--line)" });
+    const t = add("text", { x: L - 6, y: Y(v) + 4, fill: "var(--muted)", "font-size": 12, "text-anchor": "end" }); t.textContent = label(v, ly); }
+  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "var(--grid)" });
+  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "var(--grid)" });
   let k = 0;
   (spec.bars || []).forEach(b => { const col = COLOURS[k++ % 3];
     b.points.forEach(([x, y]) => { const yy = fy(y), base = ly ? y0 : 0; if (yy === null) return;

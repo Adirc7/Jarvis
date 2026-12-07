@@ -579,7 +579,136 @@ def test_the_page_has_the_three_columns_and_both_themes(view):
         assert part in page, part
     assert 'data-theme="dark"' in page and ':root[data-theme="light"]' in page
     assert 'localStorage.getItem("jarvisTheme")' in page.split("</head>")[0]      # set before the page is drawn
-    assert ':root[data-theme="light"] #panel' in page                             # panels stay dark
+    assert ':root[data-theme="light"] #panel' not in page                         # the panels follow it (6 Dec)
     assert '"X-Jarvis-Token": TOKEN' in page.split("function histGet")[1][:200]   # the sidebar sends the token
     assert "Iskoola Pota" in page and "Nirmala UI" in page                         # Sinhala and Tamil letters
     assert "innerHTML" not in page and "insertAdjacentHTML" not in page
+
+
+def test_the_panels_draw_in_the_theme_s_colours(view):
+    """6 Dec, Adhi chose it: the board, lessons, 3D models, worked problems and maps follow light/dark too."""
+    import re
+    import sys
+    from pathlib import Path
+
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+    ui = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "ui"
+    dark = page.split(":root {", 1)[1].split("}", 1)[0]
+    light = page.split(':root[data-theme="light"] {', 1)[1].split("}", 1)[0]
+    problem = (ui / "problem.js").read_text(encoding="utf-8")
+    roles = re.findall(r"(\w+): \"#", problem.split("const DARK = {", 1)[1].split("};", 1)[0])
+    assert {"strong", "ghost", "grid", "ground", "off", "fill"} <= set(roles)
+    for role in roles:                                             # every colour problem.js reads is in both themes
+        assert re.search(rf"--{role}:#[0-9a-f]{{6}};", dark) and re.search(rf"--{role}:#[0-9a-f]{{6}};", light), role
+    for name in ("problem.js", "explore.js"):                      # their styles are the theme's, not fixed
+        js = (ui / name).read_text(encoding="utf-8")
+        css = js.split("css.textContent = `", 1)[1].split("`;", 1)[0]
+        assert not re.findall(r"#[0-9a-fA-F]{3,8}\b|\$\{C\.", css), name
+    assert "paint();" in problem.split("function canvasIn", 1)[1].split("function text(", 1)[0]   # read again as it draws
+    lesson = (ui / "lesson.js").read_text(encoding="utf-8")
+    assert "retheme," in lesson and "JarvisLesson.retheme()" in page.split("function setTheme", 1)[1][:900]
+    diagrams = lesson.split("function mermaidConfig", 1)[1].split("function comeIn", 1)[0]
+    assert 'theme: "base", look: "neo"' in diagrams and 'securityLevel: "strict"' in diagrams   # Jarvis's look, still strict
+    assert "const c = C()" in diagrams and "gradientStart: c.cyan" in diagrams           # from the window's colours
+    assert 'pieOpacity: "1"' in diagrams and "[c.cyan, c.violet, c.muted, c.teal]" in diagrams  # bright slices; no muddy quadrant
+    assert "mermaid@12." in lesson and "prefers-reduced-motion" in lesson                 # 12 has "neo"; motion can be off
+    assert 'still = v.kind === "diagram"' in lesson                                       # a theme switch redraws it still
+    assert 'const COLOURS = ["var(--cyan)", "var(--amber)", "var(--violet)"]' in page   # the board's graphs
+    assert "hi = new T.Color(C().amber)" in lesson and "color: C().amber" in lesson      # 3D scenes: not pale on white
+    assert "colours = [t.cyan, t.amber, t.violet]" in lesson                             # MATLAB plot3 curves
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_world_weather import NOW, Web, WorldWeather
+
+    from jarvis.knowledge.news_map import page as news_page
+    from jarvis.knowledge.weather_map import page as daily_page
+    from jarvis.knowledge.world_weather_map import page as world_page
+    world = world_page(WorldWeather(get=Web(), now=lambda: NOW).get_world(), [], "Weather", NOW)
+    for html in (news_page([], "News", NOW), daily_page([], [], "Weather", NOW), world):
+        assert 'localStorage.getItem("jarvisTheme")' in html.split("</head>", 1)[0]       # before it's drawn
+        assert 'html[data-theme="light"]' in html and "layers[isLight() ? 'Streets' : 'Dark']" in html
+        assert "addEventListener('storage'" in html                                      # follows a switch
+    assert "isLight() ? 'rgba(15,27,38" in world                                         # wind streaks show on white
+
+
+def test_a_lesson_s_view_fits_its_box_and_reads_well(view):
+    """7 Dec, Adhi's screenshot of the black hole: cut off at the right, "r_s", "10^23", "evaporates in 0 years"."""
+    from pathlib import Path
+
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+    ui = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "ui"
+    problem = (ui / "problem.js").read_text(encoding="utf-8")
+    # sized by CSS: unsized, a 125% display showed it 1.25 times too big in a lesson, cut off
+    assert 'c.style.cssText = "display:block;width:100%;height:100%"' in problem.split("function canvasIn", 1)[1][:600]
+    assert "s = sup(s);" in problem.split("function text(", 1)[1][:200]                 # 10^23 drawn as 10²³
+    hole = problem.split("function blackHoleView", 1)[1].split("function matrixView", 1)[0]
+    assert "duration(v.lifetime_s)" in hole and "3.156e7)} years" not in hole          # 8.4 × 10⁻¹⁷ seconds, not 0 years
+    assert 'ctx.fillStyle = "#000"' in hole and "r_s" not in hole                       # black in both themes; words
+    assert 'show("hawking")' in hole and "calm" in hole                                 # the pairs; still if asked
+    lesson = (ui / "lesson.js").read_text(encoding="utf-8")
+    assert lesson.count("drawView(box, visual.data, visual.highlight || {})") == 2      # a step's highlight reaches it
+    bar = page.split("#panel .bar {", 1)[1].split("}", 1)[0]
+    assert "flex-wrap:wrap" in bar and "#lessonCtl button:first-child" in page         # rows, not squeezed buttons
+
+
+def test_every_view_keeps_its_words_clear_of_its_drawing():
+    """7 Dec, the audit of all 27 views at 560 x 320 and 1000 x 460: titles over graphs, labels on lines, the rolling
+    race in a heap on one slope, the collision as two blocks and bare bars."""
+    from pathlib import Path
+
+    problem = (Path(__file__).resolve().parents[1] / "src" / "jarvis" / "ui" / "problem.js").read_text(encoding="utf-8")
+    part = lambda a, b: problem.split(a, 1)[1].split(b, 1)[0]                          # noqa: E731
+    assert 'function title(ctx, s, colour = C.text, size = 13) { text(ctx, s, 14, 16, colour, size, "left", "600", halo()); }' in problem
+    assert problem.count("title(ctx, ") >= 20                                           # one way to put a title, haloed
+    assert "Math.floor(room / 84)" in part("function motionView", "function ")           # as many graphs as fit
+    assert "oy = cy - 35 * Math.cos(th)" in problem                                     # forces start at the body
+    hyd = part("function hydrogen(", "function blochAt")
+    assert "nameW" in hyd and "14, 38," in hyd                                          # names apart; the photon on its own line
+    mink = part("function minkowskiView", "function blackHoleView")
+    assert "roomy = lw >= 130" in mink and "wrap(ctx, s, maxW" in mink                  # the key beside the diagram
+    pv = part("function pvView", "function inductionView")
+    assert "const wide = w >= 720" in pv and "back where it began" in pv                # no table to cut off; no A twice
+    assert "length: 120" in part("function fieldView", "function moleculeView")         # the arrows still read
+    hit = part("function collisionView", "function roller")
+    assert '"momentum (kg·m/s)"' in hit and '"kinetic energy (J)"' in hit and "J lost" in hit and '"?"' in hit
+    race = part("function rotationView", "let th = 0;")
+    assert "which shape gets to the bottom first?" in race and "roller(ctx, r.shape" in race and "ORD[rank[i]]" in race
+
+
+def test_a_lesson_scene_draws_above_its_readout_and_names_its_parts():
+    """7 Dec, the 11 lesson scenes at a lesson's size: the projectile's ground, the orbit's far side and the RC
+    graph's time marks were under the readout, the 3D ripples were cut at the sides, and the lens, orbit and
+    projectile had nothing named."""
+    from pathlib import Path
+
+    lesson = (Path(__file__).resolve().parents[1] / "src" / "jarvis" / "ui" / "lesson.js").read_text(encoding="utf-8")
+    part = lambda a, b: lesson.split(a, 1)[1].split(b, 1)[0]                           # noqa: E731
+    assert "const room = (out, h) => h - (out && out.offsetHeight ? out.offsetHeight + 14 : 0);" in lesson
+    for scene, nxt in [("gas_box", "waves_3d"), ("string_wave", "pendulum"), ("pendulum", "projectile"),
+                       ("projectile", "rc_circuit"), ("rc_circuit", "fourier"), ("orbit", "lens"), ("lens", "surface")]:
+        assert "room(out, h)" in part(f"SCENES.{scene} = ", f"{nxt} = "), scene                 # drawn above the readout
+    assert "camera.setViewOffset(w, h + rh, 0, rh, w, h)" in lesson and "1.8 / camera.aspect" in lesson   # 3D: centred, sides kept
+    for scene in ("waves_3d", "field_3d"):
+        assert "readout(box)" in part(f"SCENES.{scene} = ", "three(box"), scene                 # says what it shows
+    assert "pow10(lg)" in part("SCENES.gas_box = ", "waves_3d")                                # 7.9 × 10²², not 10^22.9
+    assert "highest ${" in part("SCENES.projectile = ", "rc_circuit") and "range ${" in part("SCENES.projectile = ", "rc_circuit")
+    orbit, lens = part("SCENES.orbit = ", "SCENES.lens"), part("SCENES.lens = ", "const surface")
+    assert '"Sun"' in orbit and '"closest"' in orbit and '"farthest"' in orbit
+    assert '"object"' in lens and '"image (real)"' in lens and '"2F"' in lens and "quadraticCurveTo" in lens
+    assert "compact = w < 440" in lesson                                                       # side by side in a lesson's box
+
+
+def test_a_lesson_names_its_sources_or_says_it_has_none(view):
+    """7 Dec: a lesson is planned from what Jarvis looked up (knowledge/grounding.py); the window says which
+    sources, as links only to https pages, or that it comes from general knowledge."""
+    v, _, _, _ = view
+    page = get(v, "/")[1].decode("utf-8")
+    assert '<div id="lessonFoot"><div id="lessonDots"></div><p id="lessonSources"></p></div>' in page
+    shown = page.split("function lessonSources(d) {", 1)[1].split("\nfunction ", 1)[0]
+    assert "lessonSources(d);" in page.split("function startLesson", 1)[1].split("JarvisLesson.start", 1)[0]
+    assert r'/^https:\/\//.test(s.url || "")' in shown and 'a.rel = "noopener noreferrer"' in shown
+    assert "From general knowledge; no source was checked." in shown and 'd.grounding === "general"' in shown
+    assert "innerHTML" not in shown and "el(link ? \"a\" : \"span\", \"\", words)" in shown       # text, never markup
+    assert "#lessonSources.general::before { background:var(--amber); }" in page

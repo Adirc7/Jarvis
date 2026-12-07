@@ -2383,3 +2383,313 @@ fixed at its cause. This is the general net under all of them.
 Tests: `tests/test_claims.py` has 22 claims, 27 offers and explanations
 that must not match, and the app putting a claim right, leaving a backed
 one alone, and speaking Sinhala as Friday.
+
+## 2026-12-06: the panels follow light and dark too
+
+The new window had a light theme, but everything that opens over the orb
+(board, lessons, 3D models, worked problems, maps) stayed dark. Adhi chose
+to restyle them, so a switch now changes the whole window.
+
+- **One set of colours.** The two theme blocks in `index.html` hold every
+  colour the panels use. Besides text, cyan and so on there are roles:
+  `--strong` (a highlighted value), `--ghost` (the faded part of a curve
+  not reached yet), `--grid`, `--ground` (roads, floors), `--off`, `--fill`,
+  `--well`, and the hint, right-answer and warning boxes. The
+  `#panel`-always-dark rule is gone.
+- **Worked problems** (`problem.js`): its styles use the variables, and the
+  canvases read the theme again as they draw, so a switch shows on the
+  next frame. Colours with a meaning of their own stay: the vehicles, CPK
+  atom colours, the light spectrum, titration liquid, a black skid mark.
+- **Lessons** (`lesson.js`): 2D scenes already read the colours each frame.
+  3D scenes and diagrams are drawn once, so `JarvisLesson.retheme()`
+  (called by `setTheme`) draws the step again. Diagrams use Mermaid's
+  light or dark look. The strong-field arrows, the wave dots and MATLAB
+  `plot3` curves take the theme's amber and cyan; the dark theme's light
+  amber washed out on white. Hand-drawn sketches stay on dark: the model is
+  told to draw for a dark background (`lessons.py`).
+- **Board**: graph lines, grid, ticks and tips use the variables. MATLAB 3D
+  surfaces are drawn once with the colours of the moment.
+- **3D explorer** (`explore.js`): styles and the hand overlay follow the
+  theme. The parts keep their own colours.
+- **Maps** (news, daily weather, world weather): they are separate pages
+  and read the theme from `localStorage` before they draw
+  (`map_tiles.HEAD`). Light gets the plain Streets map, dark the dark one.
+  A switch in the window reaches them through the `storage` event, also
+  when the map has its own window. The world map's wind streaks are dark
+  on the light map (white ones vanished there).
+
+Checked in the browser on a demo window (scripted replies, a spare port):
+every panel in both themes, switching while it is open. Only the faded
+curve colour needed darkening in light (`--ghost` `#a9d3e2` to
+`#8bbdd0`, about 1.6:1 to 2:1 on white).
+
+Tests: `test_the_panels_draw_in_the_theme_s_colours` checks every role is
+in both themes, the panels' styles hold no fixed colours, redraw on a
+switch is wired, and the three map pages read the theme and follow it.
+
+## 2026-12-06: diagrams in Jarvis's own look
+
+Adhi found the lesson diagrams "raw": Mermaid's default theme, plain boxes,
+grey label patches, lines showing through the words. The diagram language
+stays Mermaid: models write it reliably, and lessons use nine kinds of it
+(flowchart, mind map, timeline, sequence, state, class, pie, quadrant). What
+changed is how it is drawn (`lesson.js`, `mermaidConfig`, `comeIn`).
+
+- **Mermaid 12.4.1** (was 10.9.1). 12 brought the "neo" look and ELK as the
+  default layout, which routes arrows cleanly with rounded bends. The single
+  file is bigger (ELK is inside), but it only loads when a lesson shows a
+  diagram.
+- **Jarvis's theme**: the "base" theme fed from the window's own colours.
+  Cards are tinted cyan with a cyan-to-violet gradient edge and a soft
+  shadow. Label pills are solid (Mermaid draws them half see-through) with
+  round corners. Square boxes get soft 6 px corners, so they still differ
+  from rounded ones. Mind maps and timelines colour each branch from the
+  theme's hues, and pie slices use them too. The font is the window's,
+  Sinhala fonts included. It is set again when the theme flips.
+- **Motion**: the parts come in one after another in reading order (left
+  to right, or top down; a mind map from its centre out). Boxes fade in,
+  and each arrow draws itself once both its boxes are there. It takes
+  under 2 s. Sequence, timeline, pie and quadrant diagrams fade in whole.
+  A redraw for a theme switch stays still, and the motion is off when
+  Windows asks for less motion (`prefers-reduced-motion`).
+- Still strict: `securityLevel: "strict"`, and model text never becomes
+  HTML outside Mermaid's own sanitised SVG.
+
+Considered and not taken: our own diagram drawing from JSON nodes and
+edges (full control, but the model would learn a new format and the other
+eight kinds would go), D2 (prettier defaults, but a large WebAssembly build
+and less familiar to models), and Mermaid 12's own "redux" themes (clean,
+but grey).
+
+Checked in the browser on the demo window: a cycle, a decision with a
+group and a mind map in the window, including the order things appear in,
+and all nine kinds drawn with the same settings in both themes. That found
+three things, now fixed: pie slices were drawn at 70% (dull next to their
+legend), the amber quadrant of a quadrant chart went muddy olive on navy
+(now a neutral tint), and sequence notes had square corners beside rounded
+actors. Leftovers are Mermaid's own: ELK can route an arrow into a group
+through its title, and mind map boxes round only their top corners.
+
+## 2026-12-07: the black hole, redrawn
+
+Adhi sent a screenshot of the Hawking radiation lesson and said the
+visualisation wasn't attractive. The view was a flat wireframe funnel with three
+coloured rings, cut off at the right edge, with "r_s" and "10^23" written
+out and "evaporates in 0 years" for a 1 kg hole.
+
+- **The cut-off was a bug, not the drawing.** A lesson's view got a canvas
+  with no CSS size. Its pixels are the box's times `devicePixelRatio`, so on a
+  125% display it showed 1.25 times too big and the stage clipped it. The
+  problem panel had a CSS rule for its canvas; a lesson's box had none.
+  `canvasIn` now sizes its own canvas, for every view in a lesson.
+- **"0 years"**: `fmt` rounds anything under 1e-10 to 0, and a 1 kg hole
+  lasts 8.4 × 10⁻¹⁷ s. The lifetime is now given in the unit that reads best
+  (`duration`): seconds, minutes, hours, days or years.
+- **The new picture** (`blackHoleView` in `problem.js`), still to scale in
+  horizon radii. The hole is a black sphere in both themes, with light bent
+  round its edge. The funnel is shaded so it reads as a well: it is brighter
+  where space is more curved, fainter on the far side, and fades at the rim.
+  Photons circle the photon sphere and a body circles the innermost stable
+  orbit, each with a fading trail. Hawking radiation is shown as pairs born
+  at the horizon: one escapes and its partner falls in. Hotter holes make
+  more of them (a Sun's mass about 0.5 a second, 1 kg about 5). The labels sit
+  in a column, each with a line to what it names, and on a narrow stage they
+  show the names only. A short text says what the numbers mean. For a hole
+  colder than the 2.7 K background it also says that today the hole takes in
+  more than it gives off. The motion stops when Windows asks for less motion.
+- **Numbers everywhere in the views**: powers show as superscripts, so
+  `10^23` reads as 10²³ and `m/s^2` as m/s². Very big and very small numbers
+  read "1.23 × 10²³" instead of "1.23e+23". This also applies to a worked
+  problem's statement and its table of given values.
+- **A step's highlight reaches the view.** In a lesson, "watch the photon
+  sphere" used to draw everything unlit, because the highlight next to the
+  view was dropped. `_visual` keeps it, whether it sits next to the view or
+  inside it, and `resolve` checks it the way a worked problem's is. The plan
+  prompt says how to use it, and the black hole now takes `"hawking"` and
+  `"horizon"` too.
+- **The lesson bar**: Back / Pause / Next / Again are one joined control. On a
+  narrow window the bar wraps into rows instead of splitting "Hide sidebars"
+  across two lines.
+
+Checked in the browser on the demo window, in both themes and at 1280, 760
+and 380 px wide: a 1 kg hole and one of a Sun's mass, with each step's
+highlight. The worked car problem still draws as before.
+
+## 2026-12-07: every view, checked on other topics
+
+Adhi asked whether the views draw well for topics other than the black hole.
+I drew all 27 view kinds with sample numbers, at 560 × 320 (a lesson's stage)
+and 1000 × 460, in both themes. About 11 needed work.
+
+- **Words over drawings.** Titles ran into axis names, and labels sat on the
+  lines they named. All views now use one `title()` helper, and each title is
+  drawn with a halo: a background-coloured outline, so it stays readable over
+  lines. The same halo is used on labels that sit on a drawing: forces,
+  energy profile, matrix, spacetime, gas cycle, titration and the
+  double-slit spacing. Kinetics, tunnelling, hydrogen, the gas cycle and the
+  two-graph views (flux, spinning wheel) now start below their titles.
+- **Hydrogen.** The top levels crowd together near 0 eV and their names
+  overlapped. The names now sit in a column to the left of the lines, spread
+  12 px apart, with a short leader line to any level that moved. The photon's
+  description has its own line under the title.
+- **Spacetime diagram.** The key (each world line's proper time, then the
+  moving frame) now sits beside the diagram when there is room. Event labels
+  turn to the left of their dot near the right edge.
+- **Gas cycle.** In a narrow box the table was cut off, so only the net-work
+  line is kept there. A closed cycle no longer labels its first state twice.
+- **Forces** start at the body's centre, not under it. **Motion** shows as
+  many graphs as fit, not none when the box is short. **The field** has
+  fewer drifting dots, so its arrows read. The qubit's "entangled" note wraps
+  under its sphere.
+- **The collision, redrawn.** It used to show two blocks and two bars that
+  changed at impact. Now each body's speed is an arrow with its value. Under
+  the track, the momentum and kinetic energy charts each show a "before"
+  column and an "after" column, split by body. The "after" column is a "?"
+  until the bodies meet, then it grows. A dashed line marks the total
+  before, so momentum visibly matches, and any lost kinetic energy shows as
+  a gap labelled "… J lost".
+- **The rolling race, redrawn.** The five shapes used to roll on top of each
+  other down one slope. Each now has its own lane, laid flat, with its name
+  and `I = k m r²` at the left. When it reaches the bottom, its place, time
+  and speed appear ("1st · 0.903 s · 4.43 m/s"). Solid shapes are filled and
+  hollow ones are a thick rim, so where the mass sits shows. A small drawing
+  of the real slope sits at the top right. One shape alone still rolls down
+  the slope itself.
+
+Checked with a gallery of every view (the molecule view needs the network
+and was left out), stepped frame by frame to fixed moments, in dark and
+light, narrow and wide; no view logged an error. Lesson scenes in
+`lesson.js` were not part of this pass.
+
+## 2026-12-07: the lesson scenes, checked the same way
+
+The 11 animated lesson scenes in `lesson.js` were the part of the view check
+not done yet. I drew each one at a lesson's size (500 × 340), in a narrow box
+(330 × 280) and in both themes. Frames were stepped by hand, so each scene was
+caught at a known moment.
+
+- **Drawn under their own readout.** The readout (the caption box at the
+  bottom) takes one to three lines, and several scenes drew under it: the
+  projectile's ground and launch point, the far side of the orbit, the RC
+  graph's τ marks, and the bottom of the pendulum's energy bars. A shared
+  `room(out, h)` gives the height above the readout, and the gas box, string,
+  pendulum, projectile, RC circuit, orbit and lens now lay out inside it.
+- **3D scenes.** The ripples were cut off at the sides in a box narrower than
+  about 1.8:1. The view now widens to keep the sides in, and is centred in the
+  part above the readout (`setViewOffset`). The ripples and the field of
+  charges now have a readout too, saying what they show and that you can drag
+  to turn them.
+- **Parts named.**
+  - The projectile marks its highest point and its range.
+  - The orbit names the Sun and the closest and farthest points.
+  - The lens is drawn as a lens (thick in the middle if it converges, thin if
+    it diverges), with "object", "image (real)" or "image (virtual)", and 2F
+    as well as F.
+  - The pendulum shows its swing angle and a "total" line over its energy
+    bars, and the bars stay inside a narrow box.
+  - The string names one node and one antinode instead of a row of "A"s.
+  - The RC graph says what its curve is.
+- **Smaller.** The machine-learning scene uses its side-by-side layout from
+  440 px, so the 3D plot isn't a thumbnail in a lesson's box. The gas box
+  gives the number of arrangements as "1.1 × 10²³" instead of "10^23.0".
+
+The Fourier scene, plots and 3D surfaces were already fine.
+
+## 2026-12-07: lessons look their topic up before they draw
+
+Adhi asked what happens when someone asks to see something the model doesn't
+know, or that is newer than what it knows. Until now, the lesson was planned
+only from the model's memory plus Jarvis's last reply. On a new or unknown
+topic the model could produce a convincing lesson that was partly made up,
+and nothing said so. Wikipedia was used for pictures only. When the model
+called `look_up` and `show_lesson` in one turn, the looked-up text was thrown
+away.
+
+- **Look it up first** (`knowledge/grounding.py`). While Jarvis says "Let me
+  draw that for you", the topic is looked up:
+  - Wikipedia, always.
+  - OpenAlex, for questions about research.
+  - The web search, if it's set up and the topic sounds new or Wikipedia
+    has nothing.
+
+  The lookups run in threads, all at once, within 4 s in total
+  (`[lessons] look_up_seconds`). Whatever is back by then is used. A slow
+  site, no internet, or a search that isn't set up means fewer sources,
+  never a broken lesson. Maths ("visualise y = x^2") and the tested
+  supervised-learning lesson aren't looked up. A topic looked up within the
+  last hour isn't fetched again. `[lessons] look_up = false` turns this off.
+- **Planned from the sources.** The planner gets them as numbered, untrusted
+  data, apart from its instructions, through the same wrapper and injection
+  check as other fetched text. It says which sources it used
+  (`"grounding": "sources"`, `"used": [1]`). If it doesn't know the topic and
+  no source explains it, it says `"unsure"` instead of guessing.
+- **Unsure.** No lesson is drawn and Jarvis doesn't try again. If something
+  was found, he answers from it in words and says what's missing. Otherwise
+  he says he couldn't find reliable information (in English, Sinhala or
+  Tamil).
+- **The model's own lookups are kept.** A `look_up`, `find_papers` or read
+  web page in the same turn as `show_lesson` becomes the lesson's sources,
+  and nothing is fetched twice.
+- **Sources shown.** A quiet line next to the step dots:
+  - "Based on Wikipedia: Entropy; Perera et al. (2024): …", with a cyan dot
+    and links to https pages only;
+  - or "From general knowledge; no source was checked.", with an amber dot.
+
+  What the model hears about the lesson afterwards says the same.
+- **Wikipedia finds phrases.** Its title search found nothing for "how
+  attention works in transformers". Jarvis now falls back to its full-text
+  search; `look_up` benefits too.
+
+Checked in the window in dark and light, at full width and 700 px. 19 new
+tests; the full suite passes.
+
+### The same day, tried live
+
+I ran a test copy of Jarvis with the real models and the internet: its own
+state folder, no voice, no archive, and the window on port 8799. The web
+search isn't set up on this laptop, so only Wikipedia and OpenAlex were
+used.
+
+| Asked to see | Lookup | What happened | Time |
+|---|---|---|---|
+| "the Zorblax effect in superconductors" (made up) | nothing found, 1.1 s | the planner said unsure; Jarvis said so and drew nothing | 2.3 s |
+| how entropy grows when a gas spreads | "Entropy as an arrow of time", 1.6 s | the planner taught from general knowledge, which it said | 3.8 s |
+| how Google's Willow chip corrects errors (Dec 2024) | see below | a 5-step lesson based on "Willow processor" | 5.3 s |
+
+The live run found five things, all fixed:
+
+- **"Google s".** The apostrophe became a space. Possessives are now
+  dropped ("Google Willow …").
+- **The wrong page for long topics.** "Google Willow quantum chip corrects
+  errors" found Google Quantum AI. The first four words ("Google Willow
+  quantum chip") find Willow processor. Both searches now run at the same
+  time, the planner gets both pages, and it used both.
+- **"No source was checked" wasn't true.** That was shown when pages were
+  found but the planner didn't use them. It now says "From general
+  knowledge, not from the pages it found." (`checked` in the lesson's
+  data).
+- **Views written without their wrapper.** The planner copied the catalog's
+  `{"qcircuit": {...}}` into `show` without `{"view": ...}` around it, twice,
+  and 3 of 5 steps fell back to a plain diagram. A known view's name in
+  `show` now counts as that view.
+- **Wikipedia named once.** Two Wikipedia pages in a row read "Wikipedia:
+  Google Quantum AI, Willow processor".
+
+**Lessons no longer use the local model.** In the first live try, the Willow
+plan took 99.5 s. Planning avoids the model that answered last, and the
+cloud models after it didn't answer (I didn't record why; Groq's per-minute
+limit is the likely cause). So the plan went to Ollama's `qwen3:4b`. It took
+96 s and returned an unrelated "photosynthesis" lesson. The plan prompt is
+about 3,600 tokens before the sources, and with the reply that is probably
+more than Ollama's default context window, so the question at its start was
+cut off. Groq then planned it in 2 s on the retry. This had been happening
+before today's change too.
+
+Adhi chose to keep lessons off the local model. `FallbackLLM.stream_text`
+takes `local=False`, which leaves the models on this computer out when the
+route has any other. Lesson plans and sketches use it; answers, worked
+problems and everything else still fall back to Ollama. If no online model
+answers, Jarvis says why and when to ask again ("My free models have used
+up their limits for now. One is free again in about 5 minutes."), with no
+hint to start Ollama. If Ollama is the only model set up, it is still
+asked.
