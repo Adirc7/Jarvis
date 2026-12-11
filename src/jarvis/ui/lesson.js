@@ -7,7 +7,7 @@
 window.JarvisLesson = (function () {
   const LIBS = {
     three: "https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js",
-    mermaid: "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js",
+    mermaid: "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js",   // 12: the "neo" look, ELK layout
   };
   const loaded = {};
   function load(name) {
@@ -21,8 +21,8 @@ window.JarvisLesson = (function () {
   const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
   const C = () => ({ text: css("--text") || "#eaf5ff", muted: css("--muted") || "#8fa7ba", cyan: css("--cyan") || "#4de1ff",
     amber: css("--amber") || "#ffb43b", teal: css("--teal") || "#4ce2c4", red: css("--red") || "#ff766f",
-    green: css("--green") || "#64efb7", line: css("--line") || "#12314a", panel: css("--panel") || "#091522",
-    bg: css("--bg") || "#03070d" });
+    green: css("--green") || "#64efb7", violet: css("--violet") || "#b48cff", pink: css("--pink") || "#ff7eb6", line: css("--line") || "#12314a", panel: css("--panel") || "#091522",
+    bg: css("--bg") || "#03070d", tip: css("--tip") || "#03070dee", edge: css("--btn-line") || "#1c4766" });
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
     if (text !== undefined) e.textContent = text; return e; };
   const fmt = (v, d = 2) => Number(v).toFixed(d).replace(/\.?0+$/, "");
@@ -46,6 +46,14 @@ window.JarvisLesson = (function () {
     return { stop() { alive = false; } };
   }
   function readout(box) { const r = el("div", "readout"); box.append(r); return r; }
+  // The height a scene can draw in: its readout sits over the bottom of the box (one to three lines).
+  const room = (out, h) => h - (out && out.offsetHeight ? out.offsetHeight + 14 : 0);
+  const SUPS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+  function pow10(lg) {                            // 10^22.9 as "7.9 × 10²²"
+    if (lg < 6) return String(Math.round(10 ** lg));
+    let e = Math.floor(lg), m = 10 ** (lg - e); if (m >= 9.95) { m = 1; e++; }
+    return `${fmt(m, 1)} × 10${[...String(e)].map(d => SUPS[d]).join("")}`;
+  }
   function label(ctx, text, x, y, colour, size = 13, align = "left") {
     ctx.fillStyle = colour; ctx.font = `${size}px Segoe UI, system-ui, sans-serif`; ctx.textAlign = align; ctx.fillText(text, x, y);
   }
@@ -63,11 +71,12 @@ window.JarvisLesson = (function () {
     scene.add(new T.AmbientLight(0xffffff, 0.55));
     const sun = new T.DirectionalLight(0xffffff, 0.8); sun.position.set(6, 14, 8); scene.add(sun);
     const view = { yaw: 0.7, pitch: 0.7, dist: 30 };
-    let drag = null, alive = true, t = 0, last = performance.now(), hovering = false;
+    let drag = null, alive = true, t = 0, last = performance.now(), hovering = false, shift = -1;
     const dom = renderer.domElement;
     if (getComputedStyle(box).position === "static") box.style.position = "relative";
-    const tip = el("div", "tip3d"); tip.style.cssText = "position:absolute;pointer-events:none;display:none;background:#03070dee;" +
-      "border:1px solid #1c4766;border-radius:6px;padding:4px 8px;font:12px Segoe UI,system-ui,sans-serif;color:#eaf5ff;" +
+    const tip = el("div", "tip3d"); tip.style.cssText = "position:absolute;pointer-events:none;display:none;background:var(--tip,#03070dee);" +
+      "border:1px solid var(--btn-line,#1c4766);border-radius:6px;padding:4px 8px;font:12px Segoe UI,system-ui,sans-serif;" +
+      "color:var(--text,#eaf5ff);" +
       "white-space:nowrap;z-index:3";
     box.append(tip);
     const ray = new T.Raycaster(), mouse = new T.Vector2();
@@ -95,7 +104,13 @@ window.JarvisLesson = (function () {
       if (!alive) return;
       const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
       const w = box.clientWidth || 600, h = box.clientHeight || 400;
-      if (dom.width !== Math.round(w * renderer.getPixelRatio())) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+      // A readout over the bottom: centre the scene in the part above it (drawn as if rh taller, the top rh left out)
+      const ro = box.querySelector(".readout"), rh = ro && ro.offsetHeight ? ro.offsetHeight + 14 : 0;
+      if (rh !== shift || dom.width !== Math.round(w * renderer.getPixelRatio()) || dom.height !== Math.round(h * renderer.getPixelRatio())) {
+        shift = rh; renderer.setSize(w, h, false); camera.aspect = w / (h + rh);   // narrower than 1.8:1: widen the view to keep the sides in
+        camera.fov = camera.aspect < 1.8 ? 2 * Math.atan(Math.tan(20 * Math.PI / 180) * 1.8 / camera.aspect) * 180 / Math.PI : 40;
+        if (rh) camera.setViewOffset(w, h + rh, 0, rh, w, h); else camera.clearViewOffset();
+        camera.updateProjectionMatrix(); }
       if (!drag && !hovering && api.spin) view.yaw += dt * api.spin;
       camera.position.set(view.dist * Math.cos(view.pitch) * Math.sin(view.yaw), view.dist * Math.sin(view.pitch),
         view.dist * Math.cos(view.pitch) * Math.cos(view.yaw));
@@ -160,7 +175,7 @@ window.JarvisLesson = (function () {
         const next = Math.min(targetSteps, Math.floor(elapsed * targetSteps / 2));
         if (next !== steps) { steps = next; model = history[steps]; publish(); }
       }
-      const c = C(), compact = w < 600, bottom = Math.max(48, out.offsetHeight + 24);
+      const c = C(), compact = w < 440, bottom = Math.max(48, out.offsetHeight + 24);
       const showGraph = !compact || h >= 330;
       const area = { x: 15, y: 40, w: compact ? w - 30 : w * 0.66 - 20,
                      h: compact ? Math.max(100, showGraph ? (h - bottom) * 0.66 - 40 : h - bottom - 60) : h - bottom - 50 };
@@ -248,7 +263,7 @@ window.JarvisLesson = (function () {
     reset();
     const view = canvas2d(box, (ctx, w, h, dt) => {
       const c = C(), speed = 0.22 * Math.sqrt(p.temperature);
-      const W = Math.min(w - 20, (h - 50) * 1.6), H = W / 1.6, x0 = (w - W) / 2, y0 = 10;
+      const W = Math.min(w - 20, (room(out, h) - 20) * 1.6), H = W / 1.6, x0 = (w - W) / 2, y0 = 10;
       ctx.strokeStyle = c.muted; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, W, H);
       if (wall) { ctx.strokeStyle = c.amber; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x0 + W / 2, y0); ctx.lineTo(x0 + W / 2, y0 + H); ctx.stroke(); }
       let left = 0;
@@ -263,23 +278,26 @@ window.JarvisLesson = (function () {
         ctx.beginPath(); ctx.arc(x0 + q.x * W, y0 + q.y * H, Math.max(2.5, W / 160), 0, 7); ctx.fill();
       }
       const n = parts.length, lg = log10Choose(n, left);
-      out.textContent = `left ${left} · right ${n - left} · ways to arrange W = C(${n}, ${left}) ≈ 10^${fmt(lg, 1)}  ·  temperature ×${fmt(p.temperature)}`;
+      out.textContent = `left ${left} · right ${n - left} · ways to arrange W = C(${n}, ${left}) ≈ ${pow10(lg)}  ·  temperature ×${fmt(p.temperature)}`;
     });
     return { update(np) { const rebuild = np.molecules !== p.molecules; p = np; wall = np.wall; if (rebuild) reset(); }, stop: view.stop };
   };
 
-  SCENES.waves_3d = (box, p0) => three(box, (T, scene, view) => {
+  SCENES.waves_3d = (box, p0) => { const out = readout(box), say = p => { out.textContent = p.sources === 2
+      ? `two sources ${fmt(p.separation)} apart, wavelength ${fmt(p.wavelength)} · where a crest meets a crest the water rises higher (bright); where a crest meets a trough it stays flat · drag to turn`
+      : `one source, wavelength ${fmt(p.wavelength)} · the ripples spread out and get smaller as they go · drag to turn`; }; say(p0);
+    return three(box, (T, scene, view) => {
     let p = p0;
-    view.dist = 32; view.pitch = 0.75;
+    view.dist = 38; view.pitch = 0.8;
     const N = 110, S = 24, geo = new T.PlaneGeometry(S, S, N, N); geo.rotateX(-Math.PI / 2);
     const colors = new Float32Array(geo.attributes.position.count * 3);
     geo.setAttribute("color", new T.BufferAttribute(colors, 3));
     scene.add(new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.55 })));
-    const dots = [0, 1].map(() => { const m = new T.Mesh(new T.SphereGeometry(0.35, 16, 16), new T.MeshStandardMaterial({ color: 0xffb43b })); scene.add(m); return m; });
+    const dots = [0, 1].map(() => { const m = new T.Mesh(new T.SphereGeometry(0.35, 16, 16), new T.MeshStandardMaterial({ color: C().amber })); scene.add(m); return m; });
     const lo = new T.Color(0x0c447c), hi = new T.Color(0x4de1ff), c = new T.Color();
     let phase = 0;
     return {
-      update(np) { p = np; },
+      update(np) { p = np; say(np); },
       tick(t, dt) {
         phase += dt * 2.2 * p.speed;
         const d = p.sources === 2 ? p.separation / 2 : 0, k = 2 * Math.PI / p.wavelength;
@@ -297,12 +315,12 @@ window.JarvisLesson = (function () {
         pos.needsUpdate = true; geo.attributes.color.needsUpdate = true; geo.computeVertexNormals();
       },
     };
-  });
+  }); };
 
   SCENES.string_wave = (box, p0) => {
     let p = p0; const out = readout(box);
     const v = canvas2d(box, (ctx, w, h, dt, t) => {
-      const c = C(), L = w - 80, x0 = 40, mid = h / 2 - 10, A = Math.min(h * 0.3, 110), n = p.harmonic, om = 2.4;
+      const c = C(), hh = room(out, h), L = w - 80, x0 = 40, mid = hh / 2, A = Math.min(hh * 0.32, 110), n = p.harmonic, om = 2.4;
       ctx.strokeStyle = c.line; ctx.beginPath(); ctx.moveTo(x0, mid); ctx.lineTo(x0 + L, mid); ctx.stroke();
       ctx.fillStyle = c.muted; ctx.fillRect(x0 - 6, mid - 30, 6, 60); ctx.fillRect(x0 + L, mid - 30, 6, 60);
       ctx.strokeStyle = c.cyan; ctx.lineWidth = 3; ctx.beginPath();
@@ -316,7 +334,8 @@ window.JarvisLesson = (function () {
         for (const sign of [1, -1]) { ctx.beginPath(); for (let i = 0; i <= 200; i++) { const s = i / 200; const Y = mid - sign * A * Math.sin(n * Math.PI * s); i ? ctx.lineTo(x0 + s * L, Y) : ctx.moveTo(x0 + s * L, Y); } ctx.stroke(); }
         ctx.globalAlpha = 1;
         if (p.show_nodes) for (let m = 0; m <= n; m++) { ctx.fillStyle = c.amber; ctx.beginPath(); ctx.arc(x0 + m / n * L, mid, 5, 0, 7); ctx.fill(); }
-        if (p.show_nodes) for (let m = 0; m < n; m++) label(ctx, "A", x0 + (m + 0.5) / n * L, mid + A + 22, c.teal, 12, "center");
+        if (p.show_nodes) { label(ctx, "antinode", x0 + 0.5 / n * L, mid - A - 10, c.teal, 12, "center");
+          label(ctx, "node", x0 + (n > 1 ? 1 : 0) / n * L, mid + 22, c.amber, 12, n > 1 ? "center" : "left"); }
       }
       out.textContent = p.standing ? `harmonic ${n}: ${n + 1} nodes (orange), ${n} antinodes · wavelength = 2L/${n} · frequency = ${n} × fundamental`
         : `travelling wave · wavelength = 2L/${n}`;
@@ -329,20 +348,24 @@ window.JarvisLesson = (function () {
     const v = canvas2d(box, (ctx, w, h, dt) => {
       const c = C(), steps = 8, g = p.gravity, L = p.length;
       for (let i = 0; i < steps; i++) { const a = -(g / L) * Math.sin(th) - 2 * p.damping * om; om += a * dt / steps; th += om * dt / steps; }
-      const scale = (h - 90) / Math.max(1.6, L * 1.1), px = w * (p.show_energy ? 0.42 : 0.5), py = 30, len = L * scale;
+      const hh = room(out, h), scale = (hh - 70) / Math.max(1.6, L * 1.1), px = w * (p.show_energy ? 0.42 : 0.5), py = 30, len = L * scale;
       const bx = px + len * Math.sin(th), by = py + len * Math.cos(th);
       ctx.strokeStyle = c.muted; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(px - 40, py); ctx.lineTo(px + 40, py); ctx.stroke();
       ctx.setLineDash([4, 6]); ctx.strokeStyle = c.line; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py + len + 20); ctx.stroke(); ctx.setLineDash([]);
       ctx.strokeStyle = c.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(bx, by); ctx.stroke();
+      if (Math.abs(th) > 0.03) { ctx.strokeStyle = c.teal; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, py, 46, Math.PI / 2, Math.PI / 2 - th, th > 0); ctx.stroke();
+        label(ctx, "θ", px + 58 * Math.sin(th / 2), py + 58 * Math.cos(th / 2) + 4, c.teal, 13, "center"); }
       ctx.fillStyle = c.amber; ctx.beginPath(); ctx.arc(bx, by, 14, 0, 7); ctx.fill();
       const m = 1, ke = 0.5 * m * (L * om) ** 2, pe = m * g * L * (1 - Math.cos(th)), tot = Math.max(1e-9, ke + pe),
         top = m * g * L * (1 - Math.cos(p.amplitude * Math.PI / 180));
       if (p.show_energy) {
-        const bx0 = w * 0.78, bh = h - 110, scaleE = bh / Math.max(top, tot, 1e-9);
+        const bx0 = Math.min(w * 0.78, w - 96), bh = hh - 80, scaleE = bh / Math.max(top, tot, 1e-9);
         [["kinetic", ke, c.cyan], ["potential", pe, c.amber]].forEach(([name, e, col], i) => {
           const x = bx0 + i * 46; ctx.fillStyle = col; ctx.fillRect(x, 40 + bh - e * scaleE, 30, e * scaleE);
           ctx.strokeStyle = c.line; ctx.strokeRect(x, 40, 30, bh); label(ctx, name, x + 15, 40 + bh + 18, c.muted, 11, "center");
         });
+        const ty = 40 + bh - tot * scaleE; ctx.strokeStyle = c.text; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(bx0 - 6, ty); ctx.lineTo(bx0 + 82, ty); ctx.stroke(); ctx.setLineDash([]);
+        label(ctx, "total", bx0 - 10, ty + 4, c.muted, 11, "right");
       }
       const T0 = 2 * Math.PI * Math.sqrt(L / g);
       out.textContent = `length ${fmt(L)} m · g ${fmt(g)} m/s² · small-angle period T = 2π√(L/g) = ${fmt(T0)} s · angle ${fmt(th * 180 / Math.PI, 0)}°`;
@@ -362,12 +385,15 @@ window.JarvisLesson = (function () {
     function restart() { s = fly(); path = []; t = 0; done = 0; }
     restart();
     const v = canvas2d(box, (ctx, w, h, dt) => {
-      const c = C(), m = 40, sx = (w - 2 * m) / Math.max(s.range, 1), sy = (h - 2 * m - 10) / Math.max(s.top, 1), sc = Math.min(sx, sy, 60);
-      const X = x => m + x * sc, Y = y => h - m - y * sc;
-      ctx.strokeStyle = c.line; ctx.beginPath(); ctx.moveTo(m, h - m); ctx.lineTo(w - m, h - m); ctx.stroke();
+      const c = C(), m = 40, hh = room(out, h), sx = (w - 2 * m) / Math.max(s.range, 1), sy = (hh - 70) / Math.max(s.top, 1), sc = Math.min(sx, sy, 60);
+      const X = x => m + x * sc, Y = y => hh - 16 - y * sc;
+      ctx.strokeStyle = c.muted; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(m - 20, Y(0)); ctx.lineTo(w - 16, Y(0)); ctx.stroke();
       t += dt; const i = Math.min(s.pts.length - 1, Math.floor(t / 0.005));
       ctx.strokeStyle = c.cyan; ctx.lineWidth = 2; ctx.beginPath(); for (let k = 0; k <= i; k += 4) { const q = s.pts[k]; k ? ctx.lineTo(X(q[0]), Y(q[1])) : ctx.moveTo(X(q[0]), Y(q[1])); } ctx.stroke();
-      const q = s.pts[i];
+      const q = s.pts[i], peak = s.peak || (s.peak = s.pts.reduce((b, r) => r[1] > b[1] ? r : b, s.pts[0]));
+      if (q[0] >= peak[0]) { ctx.strokeStyle = c.muted; ctx.lineWidth = 1; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(X(peak[0]), Y(peak[1])); ctx.lineTo(X(peak[0]), Y(0)); ctx.stroke(); ctx.setLineDash([]);
+        label(ctx, `highest ${fmt(s.top, 1)} m`, X(peak[0]), Y(peak[1]) - 12, c.muted, 12, "center"); }
+      if (i === s.pts.length - 1) label(ctx, `range ${fmt(s.range, 1)} m`, X(s.range) - 14, Y(0) - 12, c.text, 12, "right");
       ctx.fillStyle = c.amber; ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), 7, 0, 7); ctx.fill();
       if (p.show_vectors) {
         const k = 1.2;
@@ -384,12 +410,13 @@ window.JarvisLesson = (function () {
   SCENES.rc_circuit = (box, p0) => {
     let p = p0, t = 0; const out = readout(box);
     const v = canvas2d(box, (ctx, w, h, dt) => {
-      const c = C(), tau = p.resistance_kohm * 1e3 * p.capacitance_uf * 1e-6, gx = 60, gy = 30, gw = w - 100, gh = h - 100;
+      const c = C(), tau = p.resistance_kohm * 1e3 * p.capacitance_uf * 1e-6, gx = 60, gy = 34, gw = w - 100, gh = room(out, h) - 70;
       t += dt / 6; if (t > 1.05) t = 0;
       ctx.strokeStyle = c.line; ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx, gy + gh); ctx.lineTo(gx + gw, gy + gh); ctx.stroke();
       for (let k = 1; k <= 5; k++) { const x = gx + k / 5 * gw; ctx.setLineDash([3, 5]); ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x, gy + gh); ctx.stroke(); ctx.setLineDash([]);
         label(ctx, `${k}τ`, x, gy + gh + 18, c.muted, 12, "center"); }
       label(ctx, `${fmt(p.voltage)} V`, gx - 8, gy + 5, c.muted, 12, "right"); label(ctx, "0", gx - 8, gy + gh, c.muted, 12, "right");
+      label(ctx, "voltage across the capacitor", gx + 8, gy - 14, c.muted, 12);
       const Vc = s => p.discharge ? Math.exp(-5 * s) : 1 - Math.exp(-5 * s);
       ctx.strokeStyle = c.cyan; ctx.lineWidth = 3; ctx.beginPath();
       for (let i = 0; i <= 300; i++) { const s = i / 300; const X = gx + s * gw, Y = gy + gh - Vc(s) * gh; i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); } ctx.stroke();
@@ -429,7 +456,12 @@ window.JarvisLesson = (function () {
     return { update(np) { p = np; }, stop: v.stop };
   };
 
-  SCENES.field_3d = (box, p0) => three(box, (T, scene, view) => {
+  SCENES.field_3d = (box, p0) => { const out = readout(box), say = p => { out.textContent = ({
+      single: "one positive charge (red): the field points straight out from it, weaker further away",
+      dipole: `a dipole: a positive (red) and a negative (blue) charge ${fmt(p.separation)} apart · the field runs from + to −`,
+      like_pair: `two positive charges ${fmt(p.separation)} apart · their fields push apart and cancel at the midpoint` }[p.arrangement] || "")
+      + " · each arrow points the way a positive charge would be pushed, brighter where the push is stronger · drag to turn"; }; say(p0);
+    return three(box, (T, scene, view) => {
     let p = p0, group = null; view.dist = 26; view.pitch = 0.5;
     function build() {
       if (group) scene.remove(group);
@@ -440,7 +472,7 @@ window.JarvisLesson = (function () {
         const m = new T.Mesh(new T.SphereGeometry(0.55, 24, 24), new T.MeshStandardMaterial({ color: q > 0 ? 0xff766f : 0x4de1ff }));
         m.position.set(x, y, z); group.add(m);
       }
-      const lo = new T.Color(0x185fa5), hi = new T.Color(0xffb43b), col = new T.Color();
+      const lo = new T.Color(0x185fa5), hi = new T.Color(C().amber), col = new T.Color();   // the theme's amber: the light one washes out on white
       for (let x = -8; x <= 8; x += 1.6) for (let y = -4.8; y <= 4.8; y += 1.6) for (let z = -4.8; z <= 4.8; z += 1.6) {
         let ex = 0, ey = 0, ez = 0, near = false;
         for (const [cx, cy, cz, q] of charges) { const rx = x - cx, ry = y - cy, rz = z - cz, r = Math.hypot(rx, ry, rz);
@@ -452,14 +484,14 @@ window.JarvisLesson = (function () {
       }
     }
     build();
-    return { spin: 0.12, update(np) { p = np; build(); } };
-  });
+    return { spin: 0.12, update(np) { p = np; build(); say(np); } };
+  }); };
 
   SCENES.orbit = (box, p0) => {
     let p = p0, M = 0; const out = readout(box);
     const v = canvas2d(box, (ctx, w, h, dt) => {
-      const c = C(), e = p.eccentricity, a = Math.min(w * 0.38, (h - 60) / 2 / Math.sqrt(1 - e * e) * 0.95), b = a * Math.sqrt(1 - e * e);
-      const cx = w / 2 - a * e * 0.5, cy = h / 2 - 15, fx = cx + a * e;   // the Sun at +ae: M = E - e sin E sweeps equal areas about it
+      const c = C(), hh = room(out, h), e = p.eccentricity, a = Math.min(w * 0.34, (hh - 30) / 2 / Math.sqrt(1 - e * e)), b = a * Math.sqrt(1 - e * e);
+      const cx = w / 2 - a * e * 0.5, cy = hh / 2 + 4, fx = cx + a * e;   // the Sun at +ae: M = E - e sin E sweeps equal areas about it
       M += dt * 0.9; if (M > 2 * Math.PI) M -= 2 * Math.PI;
       const ecc = mean => { let E = mean; for (let i = 0; i < 12; i++) E -= (E - e * Math.sin(E) - mean) / (1 - e * Math.cos(E)); return E; };
       const pos = mean => { const E = ecc(mean); return [cx + a * Math.cos(E), cy + b * Math.sin(E)]; };
@@ -471,8 +503,10 @@ window.JarvisLesson = (function () {
       }
       ctx.strokeStyle = c.muted; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(cx, cy, a, b, 0, 0, 7); ctx.stroke();
       ctx.fillStyle = c.amber; ctx.beginPath(); ctx.arc(fx, cy, 12, 0, 7); ctx.fill();
-      const q = pos(M); ctx.fillStyle = c.cyan; ctx.beginPath(); ctx.arc(q[0], q[1], 7, 0, 7); ctx.fill();
-      ctx.strokeStyle = c.line; ctx.beginPath(); ctx.moveTo(fx, cy); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      label(ctx, "Sun", fx, cy + 28, c.amber, 12, "center");
+      if (e > 0.05) { label(ctx, "closest", cx + a + 8, cy + 4, c.muted, 11); label(ctx, "farthest", cx - a - 8, cy + 4, c.muted, 11, "right"); }
+      const q = pos(M); ctx.strokeStyle = c.muted; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(fx, cy); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      ctx.fillStyle = c.cyan; ctx.beginPath(); ctx.arc(q[0], q[1], 7, 0, 7); ctx.fill();
       out.textContent = `eccentricity ${fmt(e)} · the Sun at one focus · fastest at the closest point: ${fmt((1 + e) / (1 - e), 2)}× the speed at the farthest` +
         (p.show_areas ? " · the two shaded areas are swept in equal times (Kepler's second law)" : "");
     });
@@ -485,14 +519,18 @@ window.JarvisLesson = (function () {
       const c = C(), f = p.converging ? p.focal_length : -p.focal_length, u = p.object_distance;
       const vimg = Math.abs(1 / f - 1 / u) < 1e-6 ? Infinity : 1 / (1 / f - 1 / u), mag = -vimg / u;
       const span = Math.max(u, Math.abs(f) * 1.6, isFinite(vimg) ? Math.min(Math.abs(vimg), 80) : 0) * 1.15;
-      const cx = w / 2, cy = h / 2 - 10, sc = (w / 2 - 30) / span, ho = 3, X = x => cx + x * sc, Y = y => cy - y * sc * 0.9 * Math.min(1, 40 / span) * span / 40;
-      const ys = Math.min((h / 2 - 40) / Math.max(ho, Math.min(Math.abs(mag * ho), 12)), sc), YY = y => cy - y * ys;
+      const hh = room(out, h), cx = w / 2, cy = hh / 2 + 4, sc = (w / 2 - 30) / span, ho = 3, X = x => cx + x * sc, Y = y => cy - y * sc * 0.9 * Math.min(1, 40 / span) * span / 40;
+      const ys = Math.min((hh / 2 - 30) / Math.max(ho, Math.min(Math.abs(mag * ho), 12)), sc), YY = y => cy - y * ys;
       ctx.strokeStyle = c.line; ctx.beginPath(); ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy); ctx.stroke();
-      ctx.strokeStyle = c.cyan; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy - h * 0.38); ctx.lineTo(cx, cy + h * 0.38); ctx.stroke();
-      for (const s of [-1, 1]) { ctx.fillStyle = c.muted; ctx.beginPath(); ctx.arc(X(s * Math.abs(f)), cy, 4, 0, 7); ctx.fill(); label(ctx, "F", X(s * Math.abs(f)), cy + 18, c.muted, 12, "center"); }
+      const Hl = hh * 0.42, t9 = 9; ctx.beginPath();                    // the lens: thick in the middle if it converges, thin if not
+      if (p.converging) { ctx.moveTo(cx, cy - Hl); ctx.quadraticCurveTo(cx + 2 * t9, cy, cx, cy + Hl); ctx.quadraticCurveTo(cx - 2 * t9, cy, cx, cy - Hl); }
+      else { ctx.moveTo(cx - t9, cy - Hl); ctx.lineTo(cx + t9, cy - Hl); ctx.quadraticCurveTo(cx - 5, cy, cx + t9, cy + Hl); ctx.lineTo(cx - t9, cy + Hl); ctx.quadraticCurveTo(cx + 5, cy, cx - t9, cy - Hl); }
+      ctx.closePath(); ctx.fillStyle = c.cyan; ctx.globalAlpha = 0.16; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = c.cyan; ctx.lineWidth = 2; ctx.stroke();
+      for (const s of [-1, 1]) for (const k of [1, 2]) { const fx = X(s * k * Math.abs(f)); if (fx < 12 || fx > w - 12) continue;
+        ctx.fillStyle = c.muted; ctx.beginPath(); ctx.arc(fx, cy, k === 1 ? 4 : 3, 0, 7); ctx.fill(); label(ctx, k === 1 ? "F" : "2F", fx, cy + 18, c.muted, 12, "center"); }
       const arrow = (x, y, col, dashed) => { ctx.setLineDash(dashed ? [6, 5] : []); ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X(x), cy); ctx.lineTo(X(x), YY(y)); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(X(x) - 6, YY(y) + Math.sign(y) * 10); ctx.lineTo(X(x), YY(y)); ctx.lineTo(X(x) + 6, YY(y) + Math.sign(y) * 10); ctx.stroke(); ctx.setLineDash([]); };
-      arrow(-u, ho, c.amber, false);
+      arrow(-u, ho, c.amber, false); label(ctx, "object", X(-u), YY(ho) - 10, c.amber, 12, "center");
       const tip = [-u, ho];
       const ray = (pts, col, dashed) => { ctx.setLineDash(dashed ? [5, 5] : []); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath();
         pts.forEach((q, i) => i ? ctx.lineTo(X(q[0]), YY(q[1])) : ctx.moveTo(X(q[0]), YY(q[1]))); ctx.stroke(); ctx.setLineDash([]); };
@@ -505,6 +543,8 @@ window.JarvisLesson = (function () {
         const yi = mag * ho;
         if (vimg < 0) { ray([[0, ho], [vimg, yi]], c.teal, true); ray([[0, 0], [vimg, yi]], c.teal, true); }
         arrow(vimg, yi, c.red, vimg < 0);
+        const iy = Math.max(14, Math.min(hh - 6, YY(yi) + (yi < 0 ? 18 : -10)));
+        label(ctx, vimg > 0 ? "image (real)" : "image (virtual)", Math.max(40, Math.min(w - 40, X(vimg))), iy, c.red, 12, "center");
       }
       const kind = !isFinite(vimg) ? "no image (object at the focus: the rays leave parallel)" :
         `${vimg > 0 ? "real, inverted" : "virtual, upright"} image at ${fmt(Math.abs(vimg), 1)} ${vimg > 0 ? "on the other side" : "on the same side"}, magnification ${fmt(mag, 2)}`;
@@ -575,7 +615,7 @@ window.JarvisLesson = (function () {
           ctx.strokeStyle = c.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.stroke();
           ctx.font = "13px Segoe UI, system-ui, sans-serif"; const tw = ctx.measureText(text).width + 16;
           const bx = px + 12 + tw > w ? px - tw - 12 : px + 12, by = py - 32 < 0 ? py + 12 : py - 32;
-          ctx.fillStyle = "#03070dee"; ctx.fillRect(bx, by, tw, 24); ctx.strokeStyle = "#1c4766"; ctx.strokeRect(bx, by, tw, 24);
+          ctx.fillStyle = c.tip; ctx.fillRect(bx, by, tw, 24); ctx.strokeStyle = c.edge; ctx.strokeRect(bx, by, tw, 24);
           label(ctx, text, bx + 8, by + 16, c.text, 13);
         }
       }
@@ -587,7 +627,7 @@ window.JarvisLesson = (function () {
   }
 
   // ---- diagrams, pictures, formulas, the model's own sketch ----
-  let mermaidReady = null, uid = 0;
+  let mermaidTheme = "", uid = 0;
   async function diagram(box, vis) {
     // A failed generated picture has a local, step-specific summary. It must not
     // depend on the network that may have caused the original drawing to fail.
@@ -607,11 +647,103 @@ window.JarvisLesson = (function () {
     const holder = el("div", "diagram"); box.append(holder);
     try {
       await load("mermaid");
-      if (!mermaidReady) { window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark" }); mermaidReady = true; }
+      const config = mermaidConfig(), key = JSON.stringify(config.themeVariables);
+      if (mermaidTheme !== key) { window.mermaid.initialize(config); mermaidTheme = key; }   // again when the theme flips
       const { svg } = await window.mermaid.render("jarvis-diagram-" + (++uid), vis.mermaid);
       holder.innerHTML = svg;            // Mermaid in strict mode returns sanitised SVG
+      comeIn(holder);
     } catch (err) { holder.append(el("pre", "raw", vis.mermaid)); }
     return { stop() {} };
+  }
+
+  // Mermaid lays a diagram out (models write it well, and it knows the nine kinds lessons use); the look
+  // is Jarvis's. Mermaid 12's "neo" look on its "base" theme, fed from the window's colours: tinted cards
+  // with a cyan-to-violet edge, soft shadows, rounded corners, solid label pills, ELK's tidy routing.
+  function mermaidConfig() {
+    const c = C(), light = document.documentElement.dataset.theme === "light";
+    const hex = v => /^#[0-9a-f]{6}$/i.test(v);
+    const mix = (a, b, t) => !hex(a) || !hex(b) ? b : "#" + [1, 3, 5].map(i => {
+      const x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16);
+      return Math.round(x + (y - x) * t).toString(16).padStart(2, "0"); }).join("");
+    const tint = (col, t) => mix(c.panel, col, t), k = light ? 0.09 : 0.16, rim = light ? 0.55 : 0.6;
+    const card = tint(c.cyan, k), link = mix(c.muted, c.cyan, 0.35), pill = tint(c.cyan, light ? 0.06 : 0.1);
+    const v = { darkMode: !light, background: c.panel, fontFamily: '"Segoe UI", "Iskoola Pota", "Nirmala UI", sans-serif',
+      fontSize: "16px", primaryColor: card, primaryTextColor: c.text, secondaryColor: tint(c.violet, k), tertiaryColor: tint(c.amber, k),
+      secondaryTextColor: c.text, tertiaryTextColor: c.text, textColor: c.text, titleColor: c.text,
+      lineColor: link, defaultLinkColor: link, edgeLabelBackground: pill,
+      useGradient: true, gradientStart: c.cyan, gradientStop: c.violet, radius: 12, strokeWidth: 1.6,
+      dropShadow: light ? "drop-shadow(0 3px 6px rgba(15,27,38,0.12))" : "drop-shadow(0 4px 12px rgba(0,0,0,0.5))",
+      clusterBkg: tint(c.violet, light ? 0.04 : 0.07), clusterBorder: tint(c.violet, 0.45),
+      actorBkg: card, actorBorder: tint(c.cyan, rim), actorTextColor: c.text, actorLineColor: c.muted,         // sequence
+      signalColor: c.text, signalTextColor: c.text, labelBoxBkgColor: card, labelBoxBorderColor: tint(c.cyan, rim),
+      labelTextColor: c.text, loopTextColor: c.text, noteBkgColor: tint(c.amber, k), noteBorderColor: tint(c.amber, rim),
+      noteTextColor: c.text, activationBkgColor: tint(c.cyan, light ? 0.18 : 0.28), activationBorderColor: tint(c.cyan, rim),
+      sequenceNumberColor: c.panel,
+      pieStrokeColor: c.panel, pieOuterStrokeColor: c.line, pieSectionTextColor: light ? "#ffffff" : c.bg,
+      pieTitleTextColor: c.text, pieLegendTextColor: c.text, pieOpacity: "1",          // slices as bright as their legend
+      quadrantPointFill: c.cyan, quadrantPointTextFill: c.text, quadrantTitleFill: c.text, quadrantXAxisTextFill: c.muted,
+      quadrantYAxisTextFill: c.muted, quadrantInternalBorderStrokeFill: c.line, quadrantExternalBorderStrokeFill: tint(c.cyan, 0.4) };
+    const hues = [c.cyan, c.violet, c.amber, c.teal, c.pink, c.green];
+    hues.concat(hues).forEach((h, i) => {             // mind maps and timelines colour each branch; pie slices
+      v["cScale" + i] = tint(h, light ? 0.22 : 0.3); v["cScaleLabel" + i] = c.text; v["cScalePeer" + i] = h; v["pie" + (i + 1)] = h; });
+    [c.cyan, c.violet, c.muted, c.teal].forEach((h, i) => {   // no amber: a warm tint goes muddy on navy
+      v[`quadrant${i + 1}Fill`] = tint(h, light ? 0.1 : 0.14); v[`quadrant${i + 1}TextFill`] = c.text; });
+    // Square boxes get soft corners (rounded ones keep theirs, so the two still differ); label pills are solid,
+    // where Mermaid draws them half see-through and the line shows through the word.
+    const themeCSS = ".node rect.basic:not([rx]),.cluster rect,rect.note{rx:6px;ry:6px}.edgeLabel rect{rx:6px;ry:6px;opacity:1}" +
+      `.edgeLabel .labelBkg,.edgeLabel p{background-color:${pill};border-radius:6px}`;
+    return { startOnLoad: false, securityLevel: "strict", theme: "base", look: "neo", themeVariables: v, themeCSS,
+      flowchart: { padding: 18 } };
+  }
+
+  // The parts come in one after another in reading order (left to right, or top down; a mind map from its
+  // centre out): boxes fade in, then the arrow between them draws itself. Other kinds fade in whole. A
+  // redraw for a theme switch stays still, and so does everything when the user asks for less motion.
+  let still = false, motion = null;
+  function comeIn(holder) {
+    const svg = holder.querySelector("svg");
+    if (!svg || still || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) { still = false; return; }
+    if (!motion) {
+      motion = document.createElement("style");
+      motion.textContent = "@keyframes jarvis-in{from{opacity:0}}" +
+        "@keyframes jarvis-draw{from{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);marker-end:none}" +
+        "to{stroke-dasharray:var(--len);stroke-dashoffset:0}}" +
+        ".diagram .jin{animation:jarvis-in .45s ease-out backwards}.diagram .jdraw{animation:jarvis-draw .6s ease-in-out backwards}";
+      document.head.append(motion);
+    }
+    const boxes = [...svg.querySelectorAll("g.cluster, g.node")], lines = [...svg.querySelectorAll(".edgePaths path")];
+    if (!boxes.length) { svg.classList.add("jin"); return; }
+    const frame = svg.getBoundingClientRect(), wide = frame.width >= frame.height;
+    const mid = r => [r.left + r.width / 2, r.top + r.height / 2];
+    const root = mid(boxes.find(b => b.matches("g.node")).getBoundingClientRect());
+    const at = ([x, y]) => svg.getAttribute("aria-roledescription") === "mindmap" ? Math.hypot(x - root[0], y - root[1])
+      : wide ? x : y;
+    const items = boxes.map(b => { const r = b.getBoundingClientRect();
+      return { el: b, r, node: b.matches("g.node"), key: b.matches("g.cluster") ? at([r.left, r.top]) : at(mid(r)) }; });
+    const touching = ([x, y]) => {                     // the box an arrow's end sits on: an arrow comes after both its boxes
+      let best = null, gap = Infinity;
+      for (const it of items) if (it.node) { const r = it.r;
+        const far = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+        if (far < gap) { gap = far; best = it; } }
+      return best ? best.key : at([x, y]);
+    };
+    const ends = p => { const m = p.getScreenCTM(), n = p.getTotalLength();
+      return [0, n].map(d => { const q = p.getPointAtLength(d); return touching([m.a * q.x + m.c * q.y + m.e, m.b * q.x + m.d * q.y + m.f]); }); };
+    const drawn = lines.map(p => { try { return { el: p, key: Math.max(...ends(p)) + 0.5, len: p.getTotalLength() }; } catch (e) { return null; } })
+      .filter(Boolean);
+    for (const g of svg.querySelectorAll("g.edgeLabel")) {        // a label comes with the arrow it sits on
+      if (!g.textContent.trim()) continue;                         // mind maps keep an empty one for every branch
+      const [x, y] = mid(g.getBoundingClientRect()); let best = null, gap = Infinity;
+      for (const d of drawn) { const r = d.el.getBoundingClientRect(), far = Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2);
+        if (far < gap) { gap = far; best = d; } }
+      items.push({ el: g, key: (best ? best.key : at([x, y])) + 0.25 });
+    }
+    const all = items.concat(drawn).sort((a, b) => a.key - b.key), step = Math.min(140, 1800 / all.length);
+    all.forEach((it, i) => {
+      if (it.len !== undefined) { it.el.style.setProperty("--len", String(it.len)); it.el.classList.add("jdraw"); }
+      else it.el.classList.add("jin");
+      it.el.style.animationDelay = Math.round(i * step) + "ms";
+    });
   }
   function image(box, vis) {
     const fig = el("figure", "picture");
@@ -703,6 +835,8 @@ window.JarvisLesson = (function () {
     const note = el("div", "sketchnote", "A sketch drawn by the model, not a tested scene: it can be wrong.");
     if (!vis.code) { box.append(el("div", "empty", "This picture could not be drawn.")); onError("The drawing code is empty."); return { stop() {} }; }
     const frame = el("iframe"); frame.setAttribute("sandbox", "allow-scripts"); frame.title = "the model's sketch";
+    // Dark in both themes: the model is told to draw on #03070d with light colours (knowledge/lessons.py),
+    // so its sketch stays a dark picture inside a light panel, like a video.
     frame.style.cssText = "display:block;width:100%;height:calc(100% - 24px);border:0;background:#03070d";
     const channel = "jarvis-sketch-" + (++uid);
     frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}">` +
@@ -756,7 +890,7 @@ window.JarvisLesson = (function () {
       else if (visual.kind === "image") api = image(box, visual);
       else if (visual.kind === "formula") { formula(box, visual.latex, true); api = { stop() {} }; }
       else if (visual.kind === "sketch") api = sketch(box, visual, msg => onSketchError(from, msg));
-      else if (visual.kind === "pview" && window.JarvisProblem) api = window.JarvisProblem.drawView(box, visual.data);
+      else if (visual.kind === "pview" && window.JarvisProblem) api = window.JarvisProblem.drawView(box, visual.data, visual.highlight || {});
     } catch (err) { box.textContent = ""; box.append(el("div", "empty", "This picture couldn't be drawn (" + err.message + ").")); }
     if (shownIndex !== i || generation !== drawGeneration) { if (api && api.stop) api.stop(); return; }
     current = { visual, api };
@@ -778,6 +912,16 @@ window.JarvisLesson = (function () {
       if (current && current.api && current.api.stop) current.api.stop(); current = null; show(shownIndex);
     }
   }
+  // Light/dark switched: draw the shown step again if its colours were fixed when it was built (a 3D scene or
+  // surface, a diagram). 2D scenes read the colours every frame, and a sketch stays dark: neither needs it.
+  function retheme() {
+    if (!lesson || shownIndex < 0 || !current || !current.visual) return;
+    const v = current.visual;
+    if (!(v.kind === "diagram" || v.kind === "surface" || (v.kind === "scene" && THREE_SCENES.includes(v.name)))) return;
+    if (current.api && current.api.stop) current.api.stop();
+    still = v.kind === "diagram";                 // the same diagram in new colours: no second entrance
+    current = null; show(shownIndex);
+  }
   function stop() { ++drawGeneration; if (current && current.api && current.api.stop) current.api.stop(); current = null; lesson = null; shownIndex = -1; }
   // A 3D surface anywhere in the window (the board draws MATLAB's surfaces with it): {z: [[...]]}
   function surfaceIn(el, vis) { return surface(el, vis); }
@@ -788,7 +932,7 @@ window.JarvisLesson = (function () {
       if (!all.length) return {};
       const lo = [0, 1, 2].map(i => Math.min(...all.map(p => p[i]))), hi = [0, 1, 2].map(i => Math.max(...all.map(p => p[i])));
       const span = Math.max(1e-9, ...hi.map((h, i) => h - lo[i])), s = 12 / span, mid = hi.map((h, i) => (h + lo[i]) / 2);
-      const colours = [0x4de1ff, 0xffb43b, 0xb48cff], lines = [];
+      const t = C(), colours = [t.cyan, t.amber, t.violet], lines = [];   // the theme's, as on the board's graphs
       vis.curves.forEach((c, k) => {
         const pts = c.points.filter(p => p.every(v => v !== null && isFinite(v)))
           .map(([x, y, z]) => new T.Vector3((x - mid[0]) * s, (z - mid[2]) * s, -(y - mid[1]) * s));   // z up
@@ -819,11 +963,11 @@ window.JarvisLesson = (function () {
         else if (visual.kind === "diagram") api = await diagram(box, visual);
         else if (visual.kind === "image") api = image(box, visual);
         else if (visual.kind === "formula") { formula(box, visual.latex, true); api = { stop() {} }; }
-        else if (visual.kind === "pview" && window.JarvisProblem) api = window.JarvisProblem.drawView(box, visual.data);
+        else if (visual.kind === "pview" && window.JarvisProblem) api = window.JarvisProblem.drawView(box, visual.data, visual.highlight || {});
       } catch (err) { box.textContent = ""; box.append(el("div", "empty", "This picture couldn't be drawn (" + err.message + ").")); }
       if (stopped && api && api.stop) api.stop();
     })();
     return { stop() { stopped = true; if (api && api.stop) api.stop(); } };
   }
-  return { start, show, patch, stop, draw, surfaceIn, curvesIn, scenes: Object.keys(SCENES), get index() { return shownIndex; } };
+  return { start, show, patch, stop, retheme, draw, surfaceIn, curvesIn, scenes: Object.keys(SCENES), get index() { return shownIndex; } };
 })();

@@ -828,7 +828,8 @@ MORE_CATALOG = """  {"quantum": {"system": "box", "L": "L", "m": "m", "n": [1, 2
      "path": [[0, 0], [4, 5], [0, 10]]}, {"name": "rocket", "beta": 0.8, "x0": 0, "ct1": 10}], "unit": "ly"}}
      a spacetime diagram (x and ct in the same unit): light cones, the moving frame's axes, both frames' coordinates,
      proper times. highlight: {"event": "A"} or {"simultaneity": true} or {"frame": true}
-  {"black_hole": {"M": "M"}}   M in kg: horizon, photon sphere, ISCO, Hawking temperature. highlight: {"show": ["photon"]}
+  {"black_hole": {"M": "M"}}   M in kg: horizon, photon sphere, ISCO, Hawking temperature and radiation.
+     highlight: {"show": ["photon"]} shows only the parts named, lit: "horizon" (always shown), "photon", "isco", "hawking"
   {"matrix": {"A": [[2, 1], [1, 2]], "vectors": [[1, 0], [0, 1]]}}   the plane transformed; eigenvectors; det as area.
      highlight: {"show": ["eigen", "det"]}
   {"distribution": {"kind": "normal|t|chi2|exponential|uniform|binomial|poisson", "params": {"mu": 0, "sigma": 1,

@@ -1,26 +1,65 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jarvis</title>
+<!-- light or dark, as last chosen, before anything is drawn (no flash of the other one) -->
+<script>try { document.documentElement.dataset.theme = localStorage.getItem("jarvisTheme") === "light" ? "light" : "dark"; } catch (err) {}</script>
 <link rel="icon" href="/favicon.ico">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<!-- headings and numbers, as in OpenJarvis's window; offline the page falls back to Segoe UI and Consolas -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="/lesson.js"></script>
 <script defer src="/explore.js"></script>
 <script defer src="/problem.js"></script>
 <script defer src="/orb.js"></script>
 <style>
-:root { --bg:#03070d; --panel:#091522; --line:#12314a; --text:#eaf5ff; --muted:#8fa7ba; --cyan:#4de1ff;
-        --amber:#ffb43b; --teal:#4ce2c4; --green:#64efb7; --red:#ff766f; --accent:var(--amber); }
-body[data-speaker="Friday"] { --accent:var(--teal); }
+/* Two themes. Dark is Jarvis's own; light borrows OpenJarvis's cyan (#0891b2). The panels over the orb (board,
+   lesson, 3D, problem) draw with these same colours, read by lesson.js, explore.js and problem.js (6 Dec: they
+   used to stay dark in both). The second line of each block is for those drawings: --strong is the brightest
+   ink (a highlighted value), --ghost a faded copy of a curve, --grid axes and outlines, --ground roads and
+   floors, --off a mark not reached yet, --fill a highlighted row. Keep them #rrggbb: the drawings add alpha. */
+:root {
+  color-scheme:dark;
+  --bg:#03070d; --panel:#091522; --line:#12314a; --text:#eaf5ff; --muted:#8fa7ba; --cyan:#4de1ff;
+  --amber:#ffb43b; --teal:#4ce2c4; --green:#64efb7; --red:#ff766f;
+  --btn:#12314a; --btn-line:#1c4766; --card:#050d17; --rule:#0e2235; --hover:#0a1a2a; --code:#03070d;
+  --scrim:#03070dcc; --tip:#03070dee; --shadow:#0009; --ring:#00e5ff22; --field:#091522;
+  --violet:#b48cff; --pink:#ff7eb6; --strong:#ffffff; --soft:#d6e7f5; --ghost:#2a6f8f; --grid:#2a5878;
+  --ground:#0b1622; --off:#35506a; --fill:#12314a; --well:#050c14;
+  --hint-bg:#1a1508; --hint-text:#f2e3c4; --ok-line:#2f6b55; --ok-bg:#08180f; --warn-line:#6b5a2f; }
+:root[data-theme="light"] {
+  color-scheme:light;
+  --bg:#f6f8fa; --panel:#ffffff; --line:#d5dee6; --text:#0f1b26; --muted:#5b6b78; --cyan:#0891b2;
+  --amber:#b45309; --teal:#0f766e; --green:#15803d; --red:#dc2626;
+  --btn:#eef3f7; --btn-line:#c9d5df; --card:#f3f6f9; --rule:#e5ebf0; --hover:#eef6fa; --code:#f3f6f9;
+  --scrim:#f6f8facc; --tip:#ffffffee; --shadow:#0f1b2630; --ring:#0891b233; --field:#ffffff;
+  --violet:#7c3aed; --pink:#db2777; --strong:#0b1620; --soft:#243746; --ghost:#8bbdd0; --grid:#9fb4c4;
+  --ground:#e3e9ee; --off:#bcc8d2; --fill:#dcebf3; --well:#fbfcfd;
+  --hint-bg:#fff7e6; --hint-text:#78350f; --ok-line:#86c9a9; --ok-bg:#ecfdf3; --warn-line:#e0c48a; }
+:root { --orb-amber:#ffb43b; --orb-teal:#4ce2c4;          /* the orb keeps its colours in both themes */
+        --display:"Chakra Petch", "Segoe UI", "Iskoola Pota", "Nirmala UI", system-ui, sans-serif;
+        --mono:"IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+        --history-w:260px; --system-w:340px; --chat-w:720px; }
+body, #panel { --accent:var(--amber); --orb:var(--orb-amber); }
+body[data-speaker="Friday"], body[data-speaker="Friday"] #panel { --accent:var(--teal); --orb:var(--orb-teal); }
 * { box-sizing:border-box; }
-html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
-             font-family:"Segoe UI", "Iskoola Pota", "Nirmala UI", system-ui, sans-serif; }
-header { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:12px 20px;
-         border-bottom:1px solid var(--line); position:relative; z-index:10; }
-header h1 { margin:0; font-size:18px; font-weight:500; letter-spacing:6px; color:var(--accent); }
+html, body { margin:0; height:100%; }
+body { display:flex; flex-direction:column;   /* main fills what the header leaves, however it wraps */
+       background:var(--bg); color:var(--text);
+       font-family:"Segoe UI", "Iskoola Pota", "Nirmala UI", system-ui, sans-serif; }
+header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 16px;
+         border-bottom:1px solid var(--line); background:var(--panel); position:relative; z-index:30; }
+header h1 { margin:0 4px 0 0; font:600 19px/1 var(--display); letter-spacing:5px; color:var(--accent); }
+.iconBtn { width:32px; height:30px; display:inline-flex; align-items:center; justify-content:center; padding:0;
+  font-size:16px; line-height:1; color:var(--text); background:var(--btn); border:1px solid var(--btn-line);
+  border-radius:8px; cursor:pointer; }
+.iconBtn:hover, .iconBtn:focus-visible { border-color:var(--cyan); outline:none; }
+.iconBtn[aria-expanded="true"] { color:var(--cyan); }
 .pill { font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:3px 10px;
         white-space:nowrap; }
 .pill b { color:var(--text); font-weight:500; }
@@ -32,8 +71,8 @@ header h1 { margin:0; font-size:18px; font-weight:500; letter-spacing:6px; color
 #learningDetails > summary:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
 #learningDetails[data-source="neural"] > summary b, #learningDetails[data-source="mixed"] > summary b { color:var(--teal); }
 #learningPanel { position:absolute; right:12px; top:calc(100% + 4px); width:min(410px, calc(100vw - 24px));
-  max-height:min(70vh, 520px); overflow:auto; padding:14px 16px; border:1px solid #1c4766; border-radius:10px;
-  background:var(--panel); box-shadow:0 10px 30px #0009; font-size:13px; line-height:1.45; }
+  max-height:min(70vh, 520px); overflow:auto; padding:14px 16px; border:1px solid var(--btn-line); border-radius:10px;
+  background:var(--panel); box-shadow:0 10px 30px var(--shadow); font-size:13px; line-height:1.45; }
 #learningPanel h2 { margin:0 0 8px; font-size:14px; font-weight:500; color:var(--cyan); }
 #learningPanel p { margin:8px 0; }
 #learningPanel .learning-meta { color:var(--muted); font-size:12px; }
@@ -41,25 +80,41 @@ header h1 { margin:0; font-size:18px; font-weight:500; letter-spacing:6px; color
 #learningPanel li { margin:6px 0; }
 #learningPanel .learning-error { color:var(--amber); }
 #link { margin-left:auto; }
-main { display:grid; grid-template-columns:minmax(0,1fr) 360px; height:calc(100% - var(--header-height, 53px)); }
-.stage { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; min-width:0;
+/* three columns, as in OpenJarvis: saved chats | the orb and the chat | System */
+main { display:grid; grid-template-areas:"history stage system";
+       grid-template-columns:var(--history-w) minmax(0,1fr) var(--system-w); flex:1; min-height:0; }
+#history { grid-area:history; }
+.stage { grid-area:stage; }
+main > aside { grid-area:system; }
+body.no-history main { grid-template-columns:0 minmax(0,1fr) var(--system-w); }
+body.no-history #history { display:none; }
+.stage { display:flex; flex-direction:column; align-items:center; padding:10px 20px 14px; min-width:0; min-height:0;
          position:relative; }
-#panel { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--bg); z-index:5; }
+#panel { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--bg); color:var(--text); z-index:5; }
 #panel[hidden] { display:none; }
-#panel .bar { display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid var(--line); }
+/* a narrow window wraps the bar into rows instead of squeezing a button onto two lines */
+#panel .bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:8px 12px; border-bottom:1px solid var(--line); }
 #panel .bar b { font-weight:500; letter-spacing:2px; color:var(--cyan); font-size:12px; text-transform:uppercase; }
-#panel .bar a, #panel .bar button { font-size:12px; color:var(--text); background:#12314a;
-  border:1px solid #1c4766; border-radius:6px; padding:4px 10px; cursor:pointer; text-decoration:none; }
+#panel .bar a, #panel .bar button { font-size:12px; color:var(--text); background:var(--btn); white-space:nowrap;
+  border:1px solid var(--btn-line); border-radius:6px; padding:4px 10px; cursor:pointer; text-decoration:none; }
+#panel .bar a:hover, #panel .bar button:hover { border-color:var(--cyan); }
 #panel .bar .push { margin-left:auto; }
 #panel .bar .right { margin-left:auto; display:flex; gap:10px; align-items:center; }
+/* the lesson's Back / Pause / Next / Again: one control, joined */
+#panel .bar #lessonCtl:not([hidden]) { display:inline-flex; }
+#lessonCtl button { border-radius:0; margin-left:-1px; }
+#lessonCtl button:first-child { border-radius:6px 0 0 6px; margin-left:0; }
+#lessonCtl button:last-child { border-radius:0 6px 6px 0; }
+#lessonCtl button:hover, #lessonCtl button:focus-visible { position:relative; z-index:1; }
 #panel .bar #lessonCtl:not([hidden]) + .right { margin-left:10px; }
-body.wide main { grid-template-columns:minmax(0,1fr) 0; }
-body.wide main > aside { display:none; }
-.wideBtn { font-size:12px; color:var(--text); background:#12314a; border:1px solid #1c4766; border-radius:6px;
-  padding:4px 10px; cursor:pointer; }
+body.wide main { grid-template-columns:0 minmax(0,1fr) 0; }
+body.wide main > aside, body.wide #history { display:none; }
+.wideBtn { font-size:12px; color:var(--text); background:var(--btn); border:1px solid var(--btn-line); border-radius:8px;
+  padding:5px 11px; cursor:pointer; }
 .wideBtn:hover { border-color:var(--cyan); }
+/* the panel covers the chat, so its latest line shows under the panel */
 #panelCap { display:none; }
-body.wide #panelCap:not(:empty) { display:block; padding:7px 14px; border-top:1px solid var(--line); font-size:14px;
+#panelCap:not(:empty) { display:block; padding:7px 14px; border-top:1px solid var(--line); font-size:14px;
   line-height:1.4; color:var(--text); max-height:4.4em; overflow:hidden; background:var(--panel); }
 #panelCap .who { color:var(--muted); font-size:11px; letter-spacing:2px; text-transform:uppercase; margin-right:8px; }
 #panel .bar [hidden] { display:none; }
@@ -76,16 +131,16 @@ body.wide #panelCap:not(:empty) { display:block; padding:7px 14px; border-top:1p
 #problem .picks { padding:16px 20px; overflow:auto; }
 #problem .picks h3 { margin:0 0 10px; font-weight:500; color:var(--cyan); font-size:14px; letter-spacing:2px; text-transform:uppercase; }
 #problem .pick { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0; cursor:pointer; line-height:1.45; }
-#problem .pick:hover { border-color:var(--cyan); background:#0a1a2a; }
+#problem .pick:hover { border-color:var(--cyan); background:var(--hover); }
 #problem .pick b { color:var(--amber); margin-right:8px; }
 body.dragging::after { content:"Drop a photo or PDF of a problem"; position:fixed; inset:12px; border:2px dashed var(--cyan);
   border-radius:16px; display:flex; align-items:center; justify-content:center; font-size:22px; color:var(--cyan);
-  background:#03070dcc; z-index:50; pointer-events:none; }
+  background:var(--scrim); z-index:50; pointer-events:none; }
 #lessonStage { flex:1; position:relative; min-height:240px; margin:12px 14px 0; background:var(--panel);
   border:1px solid var(--line); border-radius:12px; overflow:hidden; }
 #lessonStage .scenebox { position:absolute; inset:0; }
 #lessonStage .readout { position:absolute; left:10px; right:10px; bottom:8px; font-size:13px; line-height:1.4;
-  color:var(--muted); background:#03070dcc; padding:5px 9px; border-radius:6px; pointer-events:none; }
+  color:var(--muted); background:var(--scrim); padding:5px 9px; border-radius:6px; pointer-events:none; }
 #lessonStage .legend { position:absolute; top:8px; left:58px; }
 #lessonStage .legend span { display:inline-flex; align-items:center; gap:6px; margin-right:14px; font-size:13px; color:var(--muted); }
 #lessonStage .legend i { width:14px; height:3px; display:inline-block; }
@@ -112,10 +167,21 @@ body.dragging::after { content:"Drop a photo or PDF of a problem"; position:fixe
 #lessonFormula { padding:6px 14px 0; font-size:19px; overflow-x:auto; }
 #lessonFormula:empty { display:none; }
 #lessonSay { padding:10px 18px 2px; font-size:17px; line-height:1.5; min-height:3.2em; }
-#lessonDots { display:flex; gap:6px; padding:6px 18px 12px; flex-wrap:wrap; }
+#lessonFoot { display:flex; align-items:center; gap:8px 18px; flex-wrap:wrap; padding:6px 18px 12px; }
+#lessonDots { display:flex; gap:6px; flex-wrap:wrap; }
+/* where the lesson's facts came from: a cyan dot for sources it read, amber for the model's own knowledge */
+#lessonSources { margin:0 0 0 auto; max-width:min(64%, 620px); font-size:12px; line-height:28px; color:var(--muted);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#lessonSources:empty { display:none; }
+#lessonSources::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:8px;
+  vertical-align:1px; background:var(--cyan); }
+#lessonSources.general::before { background:var(--amber); }
+#lessonSources a { color:var(--text); text-decoration:none; border-bottom:1px solid var(--line); }
+#lessonSources a:hover, #lessonSources a:focus-visible { border-bottom-color:var(--cyan); outline:none; }
+@media (max-width: 720px) { #lessonSources { margin-left:0; max-width:100%; white-space:normal; line-height:1.45; } }
 #lessonDots button { width:28px; height:28px; border-radius:50%; border:1px solid var(--line); background:var(--panel);
   color:var(--muted); font-size:12px; cursor:pointer; padding:0; }
-#lessonDots button.seen { color:var(--text); border-color:#1c4766; }
+#lessonDots button.seen { color:var(--text); border-color:var(--btn-line); }
 #lessonDots button.now { background:var(--accent); color:var(--bg); border-color:var(--accent); }
 #board { flex:1; overflow:auto; padding:22px 30px; }
 #board h2 { margin:0 0 4px; font-size:22px; font-weight:500; color:var(--accent); }
@@ -128,14 +194,14 @@ body.dragging::after { content:"Drop a photo or PDF of a problem"; position:fixe
 #board svg.plot { width:100%; max-width:760px; height:auto; background:var(--panel); border:1px solid var(--line);
   border-radius:10px; margin-top:14px; }
 #board table.tbl { border-collapse:collapse; margin-top:6px; font-size:14px; }
-#board pre.code { margin:6px 0 0; padding:10px 12px; background:#03070d; border:1px solid var(--line); border-radius:8px;
+#board pre.code { margin:6px 0 0; padding:10px 12px; background:var(--code); border:1px solid var(--line); border-radius:8px;
   font:13px/1.45 Consolas, "Cascadia Mono", monospace; color:var(--text); overflow:auto; max-height:360px; white-space:pre; }
 #board img.fig { display:block; max-width:100%; margin-top:8px; border-radius:8px; background:#fff; }
 #board .surfbox { position:relative; height:380px; max-width:760px; margin-top:10px; background:var(--panel);
   border:1px solid var(--line); border-radius:10px; overflow:hidden; }
 #board .axes { color:var(--muted); font-size:12px; margin-top:4px; }
 #board .cmap { position:relative; }
-#board .maptip, .tip3d { position:absolute; pointer-events:none; background:#03070dee; border:1px solid #1c4766;
+#board .maptip, .tip3d { position:absolute; pointer-events:none; background:var(--tip); border:1px solid var(--btn-line);
   border-radius:6px; padding:4px 8px; font-size:12px; color:var(--text); white-space:nowrap; z-index:3; }
 #board .maptip[hidden] { display:none; }
 #board .cmap canvas { width:100%; max-width:560px; aspect-ratio:4/3; image-rendering:pixelated; display:block;
@@ -144,32 +210,81 @@ body.dragging::after { content:"Drop a photo or PDF of a problem"; position:fixe
 #board table.tbl th { color:var(--cyan); font-weight:500; }
 #board .legend span { display:inline-flex; align-items:center; gap:6px; margin-right:14px; font-size:13px; color:var(--muted); }
 #board .legend i { width:14px; height:3px; display:inline-block; }
-#orb { width:min(52vh, 90%); aspect-ratio:1; }
-#status { margin-top:6px; font-size:14px; letter-spacing:3px; color:var(--accent); text-transform:uppercase; }
-.captions { width:min(760px, 100%); margin-top:18px; }
-.cap { margin:8px 0; font-size:17px; line-height:1.5; }
-.cap .who { display:block; font-size:11px; letter-spacing:2px; color:var(--muted); text-transform:uppercase; }
-#capJarvis { color:var(--text); } #capYou { color:var(--muted); }
-#typeBox { display:flex; gap:8px; width:min(760px, 100%); margin-top:14px; }
-#typeBox input { flex:1; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px;
-  padding:9px 12px; font:inherit; font-size:15px; outline:none; }
-#typeBox input:focus { border-color:var(--accent); }
-#typeBox button { background:var(--accent); color:var(--bg); border:0; border-radius:8px; padding:0 16px; font:inherit;
-  cursor:pointer; }
-aside { background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:14px 16px; }
-aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan); text-transform:uppercase; margin:14px 0 8px; }
-.item { font-size:13px; line-height:1.4; margin:6px 0; padding-bottom:6px; border-bottom:1px solid #0e2235; }
+/* the orb stays big; bigger still until the first message */
+#orb { width:min(42vh, 440px, 90%); aspect-ratio:1; flex:none; transition:width .4s ease; }
+body.chat-empty #orb { width:min(54vh, 560px, 90%); }
+#status { margin-top:2px; font:500 13px/1.2 var(--display); letter-spacing:4px; color:var(--accent); text-transform:uppercase; }
+/* the chat: newest at the bottom, your words in a bubble on the right, his on the left with the model under them */
+.chat { flex:1; min-height:0; width:min(var(--chat-w), 100%); display:flex; flex-direction:column; position:relative;
+  margin-top:8px; }
+/* position:relative keeps KaTeX's hidden MathML of scrolled-away messages inside the scroll box (it made the page scroll) */
+.thread { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:12px; padding:6px 6px 10px;
+  scrollbar-width:thin; position:relative; }
+.thread[hidden] { display:none; }
+.thread > :first-child { margin-top:auto; }
+.thread .hint { align-self:center; color:var(--muted); font-size:14px; }
+.msg { max-width:100%; font-size:15.5px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+.msg.you { align-self:flex-end; max-width:82%; padding:8px 13px; border-radius:14px 14px 4px 14px; color:var(--text);
+  background:color-mix(in srgb, var(--accent) 13%, var(--panel)); border:1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.msg.bot { align-self:flex-start; padding:2px 2px 0; }
+.msg .meta { margin-top:5px; font:11px/1.3 var(--mono); color:var(--muted); white-space:normal; }
+.msg.you .meta { text-align:right; }
+.pastbar { display:flex; align-items:center; gap:10px; padding:7px 12px; margin:0 6px 4px; border:1px solid var(--line);
+  border-radius:10px; background:var(--card); font-size:12px; color:var(--muted); }
+.pastbar[hidden] { display:none; }
+.pastbar span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#newChip { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); font:12px/1 var(--display);
+  letter-spacing:1px; color:var(--bg); background:var(--cyan); border:0; border-radius:999px; padding:7px 14px;
+  cursor:pointer; box-shadow:0 4px 14px var(--shadow); }
+#newChip[hidden] { display:none; }
+#typeBox { display:flex; gap:8px; width:min(var(--chat-w), 100%); margin-top:8px; padding:6px; border:1px solid var(--line);
+  border-radius:12px; background:var(--field); }
+#typeBox:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+#typeBox input { flex:1; min-width:0; background:transparent; color:var(--text); border:0; padding:7px 8px; font:inherit;
+  font-size:15px; outline:none; }
+#typeBox button { background:var(--accent); color:var(--bg); border:0; border-radius:8px; padding:0 18px;
+  font:600 13px/1 var(--display); letter-spacing:1px; cursor:pointer; }
+/* the saved chats (left) and System (right) */
+#history { display:flex; flex-direction:column; min-height:0; background:var(--panel); border-right:1px solid var(--line);
+  padding:12px 10px 10px; }
+#history h2, aside h2 { font:600 12px/1.2 var(--display); letter-spacing:2.5px; color:var(--cyan); text-transform:uppercase;
+  margin:14px 0 8px; }
+#history h2 { margin:2px 4px 10px; }
+#histSearch { width:100%; padding:7px 10px; font:inherit; font-size:13px; color:var(--text); background:var(--field);
+  border:1px solid var(--line); border-radius:8px; outline:none; }
+#histSearch:focus { border-color:var(--cyan); }
+.histlist { flex:1; min-height:0; overflow-y:auto; margin-top:8px; scrollbar-width:thin; }
+.histday { margin:12px 6px 4px; font:500 10px/1.2 var(--display); letter-spacing:2px; color:var(--muted); text-transform:uppercase; }
+.histitem { display:block; width:100%; text-align:left; padding:7px 8px; margin:1px 0; border:1px solid transparent;
+  border-radius:8px; background:none; color:var(--text); font:inherit; cursor:pointer; }
+.histitem:hover, .histitem:focus-visible { background:var(--hover); outline:none; }
+.histitem.open { border-color:var(--cyan); background:var(--hover); }
+.histitem .t { display:block; font-size:13px; line-height:1.35; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.histitem .m { display:block; margin-top:2px; font:10.5px/1.3 var(--mono); color:var(--muted); }
+.histitem .now { color:var(--green); font-weight:500; }
+.histlist .empty { padding:8px 6px; }
+.histfoot { padding:8px 4px 0; border-top:1px solid var(--rule); font-size:11px; color:var(--muted); }
+aside { background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px 16px 16px; }
+aside > h2:first-child { margin-top:2px; }
+.stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.stat { min-width:0; padding:9px 10px; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+.stat .k { display:block; font:500 10px/1.2 var(--display); letter-spacing:1.5px; color:var(--muted); text-transform:uppercase; }
+.stat b { display:block; margin-top:5px; font:500 18px/1.15 var(--mono); color:var(--text); overflow:hidden;
+  white-space:nowrap; text-overflow:ellipsis; }
+.stat .sub { display:block; margin-top:3px; font-size:11px; color:var(--muted); overflow:hidden; white-space:nowrap;
+  text-overflow:ellipsis; }
+.item { font-size:13px; line-height:1.4; margin:6px 0; padding-bottom:6px; border-bottom:1px solid var(--rule); }
 .item .meta { color:var(--muted); font-size:11px; }
 .item a { color:var(--text); text-decoration:none; } .item a:hover { color:var(--cyan); }
 .web-result { padding:8px 0 10px; }
 .web-result .snippet { margin-top:3px; color:var(--muted); font-size:11px; }
 .read-result { margin-top:6px; padding:4px 9px; border:1px solid var(--line); border-radius:6px;
-  color:var(--cyan); background:#07111d; font:inherit; font-size:11px; cursor:pointer; }
-.read-result:hover, .read-result:focus-visible { border-color:var(--cyan); outline:none; box-shadow:0 0 0 2px #00e5ff22; }
+  color:var(--cyan); background:var(--card); font:inherit; font-size:11px; cursor:pointer; }
+.read-result:hover, .read-result:focus-visible { border-color:var(--cyan); outline:none; box-shadow:0 0 0 2px var(--ring); }
 .read-result:disabled { cursor:wait; opacity:.55; }
 .ok { color:var(--green); } .ask { color:var(--amber); } .no { color:var(--red); }
 .empty { color:var(--muted); font-size:12px; }
-.trace-card { min-width:0; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:#050d17; }
+.trace-card { min-width:0; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:var(--card); }
 .trace-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
 .trace-state { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; font-weight:500;
   letter-spacing:1px; text-transform:uppercase; }
@@ -178,11 +293,11 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
 .trace-state[data-state="completed"] { color:var(--green); }
 .trace-state[data-state="cancelled"] { color:var(--amber); }
 .trace-state[data-state="failed"] { color:var(--red); }
-.trace-id { min-width:0; overflow:hidden; color:var(--muted); font:11px/1.2 Consolas, "Cascadia Mono", monospace;
+.trace-id { min-width:0; overflow:hidden; color:var(--muted); font:11px/1.2 var(--mono);
   white-space:nowrap; text-overflow:ellipsis; }
 .trace-stages { list-style:none; margin:7px 0 0; padding:0; }
 .trace-step { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:5px 8px;
-  min-width:0; padding:4px 0; border-top:1px solid #0e2235; font-size:12px; }
+  min-width:0; padding:4px 0; border-top:1px solid var(--rule); font-size:12px; }
 .trace-step-name { min-width:0; overflow:hidden; color:var(--text); white-space:nowrap; text-overflow:ellipsis; }
 .trace-step-meta { color:var(--muted); font-size:10px; white-space:nowrap; }
 #mapBtn, #boardBtn, #lessonBtn { display:inline-block; margin-top:6px; font-size:12px; color:var(--bg); background:var(--cyan);
@@ -191,11 +306,26 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
 #problemBtn { display:inline-block; margin-top:6px; font-size:12px; color:var(--bg); background:var(--cyan);
   border-radius:6px; padding:5px 10px; text-decoration:none; }
 #offline { position:fixed; bottom:12px; left:12px; font-size:12px; color:var(--red); }
-@media (max-width: 900px) { main { grid-template-columns:1fr; height:auto; } aside { border-left:0; } }
+/* narrower: the saved chats open as a drawer over the page; narrowest: one column, System under the chat */
+@media (max-width: 1200px) {
+  :root { --system-w:300px; }
+  main, body.no-history main { grid-template-columns:0 minmax(0,1fr) var(--system-w); }
+  #history { position:fixed; z-index:25; left:0; top:var(--header-height, 53px); bottom:0; width:min(300px, 86vw);
+    box-shadow:8px 0 30px var(--shadow); }
+}
+@media (max-width: 900px) {
+  main, body.no-history main, body.wide main { grid-template-areas:"stage" "system"; grid-template-columns:1fr;
+    flex:none; height:auto; }
+  .stage { height:calc(100vh - var(--header-height, 53px)); }
+  aside { border-left:0; border-top:1px solid var(--line); }
+  #link { margin-left:0; }
+}
 </style>
 </head>
-<body data-speaker="Jarvis" data-mode="idle">
+<body data-speaker="Jarvis" data-mode="idle" class="chat-empty">
 <header>
+  <button class="iconBtn" id="historyBtn" type="button" aria-controls="history" aria-expanded="true"
+          title="Saved chats" aria-label="Saved chats">&#9776;</button>
   <h1 id="name">JARVIS</h1>
   <span class="pill">language <b id="lang">-</b></span>
   <span class="pill">model <b id="model">-</b></span>
@@ -218,15 +348,27 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
   <span class="pill" id="link">live</span>
   <button class="wideBtn" id="photoBtn" type="button" title="Jarvis reads the problem and works it through">Solve from a photo or PDF</button>
   <input type="file" id="photoFile" accept="image/png,image/jpeg,image/webp,application/pdf" hidden>
-  <button class="wideBtn" id="wideTop" type="button">Hide conversation &#8250;</button>
+  <button class="iconBtn" id="themeBtn" type="button" aria-pressed="false" title="Light theme" aria-label="Light theme">&#9728;</button>
+  <button class="wideBtn" id="wideTop" type="button">Hide sidebars &#8250;</button>
 </header>
 <main>
+  <nav id="history" aria-labelledby="historyTitle">
+    <h2 id="historyTitle">History</h2>
+    <input id="histSearch" type="search" maxlength="200" placeholder="Search saved chats" aria-label="Search saved chats"
+           autocomplete="off">
+    <div id="histList" class="histlist"><div class="empty">Loading saved chats...</div></div>
+    <div id="histFoot" class="histfoot"></div>
+  </nav>
   <section class="stage">
     <canvas id="orb" width="640" height="640" aria-label="Jarvis's orb"></canvas>
     <div id="status">idle</div>
-    <div class="captions">
-      <div class="cap"><span class="who">You</span><span id="capYou">-</span></div>
-      <div class="cap"><span class="who" id="capWho">Jarvis</span><span id="capJarvis">-</span></div>
+    <div class="chat">
+      <div id="pastBar" class="pastbar" hidden><span id="pastTitle"></span>
+        <button class="wideBtn" id="pastBack" type="button">Back to now</button></div>
+      <div id="pastThread" class="thread" hidden aria-label="A saved chat"></div>
+      <div id="thread" class="thread" role="log" aria-live="polite" aria-label="Conversation">
+        <div class="hint">Say "Hey Jarvis", or type below.</div></div>
+      <button id="newChip" type="button" hidden>New message &#8595;</button>
     </div>
     <form id="typeBox" autocomplete="off">
       <input id="typed" maxlength="2000" placeholder="Type to Jarvis, or hold the push-to-talk key and speak"
@@ -239,7 +381,7 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
           <button type="button" id="lessonPlay" data-act="pause">Pause</button>
           <button type="button" data-act="next" title="The next step">Next</button>
           <button type="button" data-act="again" title="Say this step again">Again</button></span>
-        <span class="right"><button class="wideBtn" id="widePanel" type="button">Hide conversation &#8250;</button>
+        <span class="right"><button class="wideBtn" id="widePanel" type="button">Hide sidebars &#8250;</button>
         <a id="mapOwn" href="/map" target="_blank" rel="noopener">Own window</a>
         <button id="panelClose" type="button">Back to Jarvis</button></span></div>
       <iframe id="mapFrame" title="Map" hidden></iframe>
@@ -250,13 +392,19 @@ aside h2 { font-size:12px; font-weight:500; letter-spacing:2px; color:var(--cyan
         <div id="lessonStage"></div>
         <div id="lessonFormula"></div>
         <div id="lessonSay"></div>
-        <div id="lessonDots"></div>
+        <div id="lessonFoot"><div id="lessonDots"></div><p id="lessonSources"></p></div>
       </div>
       <div id="panelCap"></div>
     </div>
   </section>
-  <aside>
-    <h2>Conversation</h2><div id="talk"><div class="empty">Nothing yet.</div></div>
+  <aside id="system" aria-labelledby="systemTitle">
+    <h2 id="systemTitle">System</h2>
+    <div class="stats">
+      <div class="stat"><span class="k">Requests</span><b id="sysRequests">0</b><span class="sub" id="sysRequestsSub">none yet this run</span></div>
+      <div class="stat"><span class="k">First word</span><b id="sysFirst">-</b><span class="sub" id="sysFirstSub">time to the first word</span></div>
+      <div class="stat"><span class="k">Model</span><b id="sysModel">-</b><span class="sub" id="sysModelSub"></span></div>
+      <div class="stat"><span class="k">GPU energy</span><b id="sysGpu">-</b><span class="sub" id="sysGpuSub"></span></div>
+    </div>
     <section id="requestTrace" aria-labelledby="requestTraceTitle">
       <h2 id="requestTraceTitle">Request trace</h2>
       <div class="trace-card">
@@ -306,6 +454,7 @@ function fitHeader() {
 if (window.ResizeObserver) new ResizeObserver(fitHeader).observe(document.querySelector("header"));
 window.addEventListener("resize", fitHeader);
 $("learningDetails").addEventListener("toggle", fitHeader);
+if (document.fonts) document.fonts.ready.then(fitHeader);   // the heading font can change the header's height
 document.addEventListener("click", event => {
   if (!$("learningDetails").contains(event.target)) $("learningDetails").open = false;
 });
@@ -390,33 +539,169 @@ function withMaths(box, text) {
   return box;
 }
 
-function addTalk(who, text) {
-  const box = $("talk"); if (box.querySelector(".empty")) box.textContent = "";
-  const item = el("div", "item"); item.append(el("div", "meta", who), withMaths(el("div", ""), text));
-  box.prepend(item); while (box.children.length > 30) box.lastChild.remove();
-  const cap = $("panelCap"); cap.textContent = "";             // the latest line, under the panel, when it's wide
-  cap.append(el("span", "who", who), withMaths(el("span", ""), text));
-  if (document.body.classList.contains("wide")) { unseen += 1; wideLabels(); }
+// ---- the chat under the orb: newest at the bottom; the model and the time under each reply ----
+const THREAD_LIMIT = 60;                                   // as many as the server keeps (LiveView.history)
+function when(v) {                                         // seconds since 1970 (events) or a local ISO time (archive)
+  const d = typeof v === "number" ? new Date(v * 1000) : new Date(String(v || "").slice(0, 19));
+  return isNaN(d) ? null : d;
 }
-// The Conversation column can be hidden, for a bigger map, 3D model, board or lesson (remembered).
+function timeLabel(v) { const d = when(v); return d ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""; }
+function dayLabel(v) {
+  const d = when(v); if (!d) return "Earlier";
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), now = new Date();
+  const ago = Math.round((day(now) - day(d)) / 86400000);
+  if (ago === 0) return "Today";
+  if (ago === 1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short",
+                                    year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+function bubble(kind, text, meta) {
+  const box = el("div", "msg " + kind);
+  box.append(withMaths(el("div", ""), text));
+  if (meta) box.append(el("div", "meta", meta));
+  return box;
+}
+function nearBottom(box) { return box.scrollHeight - box.scrollTop - box.clientHeight < 80; }
+function scrollThread() { const box = $("thread"); box.scrollTop = box.scrollHeight; $("newChip").hidden = true; }
+$("thread").addEventListener("scroll", () => { if (nearBottom($("thread"))) $("newChip").hidden = true; });
+$("newChip").addEventListener("click", scrollThread);
+function addTalk(who, text, e) {
+  const box = $("thread"), you = who === "You", stick = nearBottom(box);
+  const hint = box.querySelector(".hint"); if (hint) hint.remove();
+  const meta = (you ? [] : [who, e && e.provider ? String(e.provider) : ""]).concat(timeLabel(e && e.t ? e.t : Date.now() / 1000));
+  box.append(bubble(you ? "you" : "bot", text, meta.filter(Boolean).join(" \u00b7 ")));
+  while (box.children.length > THREAD_LIMIT) box.firstChild.remove();
+  document.body.classList.remove("chat-empty");
+  if (stick || you) scrollThread(); else $("newChip").hidden = false;
+  const cap = $("panelCap"); cap.textContent = "";             // the latest line, under the panel (it covers the chat)
+  cap.append(el("span", "who", who), withMaths(el("span", ""), text));
+  if (!$("panel").hidden) { unseen += 1; panelLabels(); }
+  if (!you) refreshHistorySoon();
+}
+// While a panel covers the chat, its "Back to Jarvis" button counts what was said meanwhile.
 let unseen = 0;
+function panelLabels() { $("panelClose").textContent = "Back to Jarvis" + (unseen ? ` (${unseen} new)` : ""); }
+// Both sidebars can be hidden, for a bigger map, 3D model, board or lesson (remembered).
 function wideLabels() {
   const wide = document.body.classList.contains("wide");
   for (const b of [$("wideTop"), $("widePanel")]) {
-    b.textContent = wide ? "\u2039 Show conversation" + (unseen ? ` (${unseen} new)` : "") : "Hide conversation \u203a";
-    b.title = wide ? "Show the Conversation column again" : "Hide the Conversation column: more room";
+    b.textContent = wide ? "\u2039 Show sidebars" : "Hide sidebars \u203a";
+    b.title = wide ? "Show the saved chats and System again" : "Hide the saved chats and System: more room";
   }
 }
 function setWide(wide) {
+  const was = document.body.classList.contains("wide");
   document.body.classList.toggle("wide", wide);
-  if (!wide) unseen = 0;
   wideLabels();
   try { localStorage.setItem("jarvisWide", wide ? "1" : ""); } catch (err) {}
+  if (was && !wide && histShown()) loadHistory();          // the saved chats are back in view
 }
 for (const b of [$("wideTop"), $("widePanel")]) {
   b.addEventListener("click", () => setWide(!document.body.classList.contains("wide")));
 }
+
+// ---- saved chats (left): the conversation archive, read with the page's token (GET /history) ----
+let histWanted = 0, histTimer = 0, histSoon = 0, histNow = "", pastKey = "";
+const narrow = () => window.matchMedia("(max-width: 1200px)").matches;
+function histShown() {
+  return !document.body.classList.contains("no-history") && !document.body.classList.contains("wide");
+}
+function histGet(params) {
+  return fetch("/history?" + new URLSearchParams(params), { headers: { "X-Jarvis-Token": TOKEN } })
+    .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
+}
+function histMessage(text) { const list = $("histList"); list.textContent = ""; list.append(el("div", "empty", text)); }
+function loadHistory() {
+  const want = ++histWanted, q = $("histSearch").value.trim();
+  histGet({ q }).then(d => { if (want === histWanted) showHistory(d, q); })
+    .catch(() => { if (want === histWanted) histMessage("The saved chats can't be read right now."); });
+}
+function refreshHistorySoon() { clearTimeout(histSoon); histSoon = setTimeout(() => { if (histShown()) loadHistory(); }, 1500); }
+function exchanges(n) { return `${n} ${n === 1 ? "exchange" : "exchanges"}`; }
+function showHistory(d, q) {
+  if (!d || d.enabled === false) {
+    histMessage("History is off: the conversation archive isn't on."); $("histFoot").textContent = ""; return;
+  }
+  if (d.error) { histMessage(String(d.error)); return; }
+  histNow = typeof d.now === "string" ? d.now : "";
+  const list = $("histList"); list.textContent = "";
+  let group = "";
+  for (const s of Array.isArray(d.sessions) ? d.sessions : []) {
+    if (!s || typeof s.key !== "string") continue;
+    const day = dayLabel(s.last);
+    if (day !== group) { group = day; list.append(el("div", "histday", day)); }
+    const item = el("button", "histitem" + (s.key === pastKey ? " open" : "")); item.type = "button";
+    item.dataset.key = s.key;
+    const meta = el("span", "m");
+    if (s.key === histNow) meta.append(el("b", "now", "Now"), " \u00b7 ");
+    meta.append(`${timeLabel(s.first)} \u00b7 ${exchanges(Number(s.count) || 0)}`);
+    item.append(el("span", "t", String(s.title || "(no words)")), meta);
+    item.addEventListener("click", () => openPast(s));
+    list.append(item);
+  }
+  if (!list.children.length) histMessage(q ? `No saved chat has "${q}".` : "No saved chats yet.");
+  const n = Number.isFinite(d.count) ? d.count : 0;
+  $("histFoot").textContent = `${n} saved ${n === 1 ? "exchange" : "exchanges"}, kept on this PC`;
+}
+function markOpen() { for (const b of $("histList").querySelectorAll(".histitem")) b.classList.toggle("open", b.dataset.key === pastKey); }
+function openPast(s) {
+  if (narrow()) setHistory(false);
+  if (s.key === histNow) { closePast(); return; }          // this run is the live chat
+  pastKey = s.key; markOpen();
+  histGet({ session: s.key }).then(d => {
+    if (pastKey !== s.key) return;
+    const box = $("pastThread"); box.textContent = "";
+    for (const x of Array.isArray(d.exchanges) ? d.exchanges : []) {
+      if (!x || typeof x !== "object") continue;
+      box.append(bubble("you", x.question, timeLabel(x.time)),
+                 bubble("bot", x.reply, [timeLabel(x.time), x.source && x.source !== "conversation" ? "imported" : ""]
+                   .filter(Boolean).join(" \u00b7 ")));
+    }
+    $("pastTitle").textContent = `Saved chat \u00b7 ${dayLabel(s.first)}, ${timeLabel(s.first)} \u00b7 ${exchanges(Number(s.count) || 0)}`;
+    $("pastBar").hidden = false; box.hidden = false; $("thread").hidden = true; $("newChip").hidden = true;
+    box.scrollTop = 0;
+  }).catch(() => { if (pastKey === s.key) { pastKey = ""; markOpen(); } });
+}
+function closePast() {
+  pastKey = ""; markOpen();
+  $("pastBar").hidden = true; $("pastThread").hidden = true; $("pastThread").textContent = "";
+  $("thread").hidden = false; scrollThread();
+}
+$("pastBack").addEventListener("click", closePast);
+$("histSearch").addEventListener("input", () => { clearTimeout(histTimer); histTimer = setTimeout(loadHistory, 250); });
+function setHistory(open, remember) {
+  document.body.classList.toggle("no-history", !open);
+  $("historyBtn").setAttribute("aria-expanded", String(open));
+  if (remember) { try { localStorage.setItem("jarvisHistory", open ? "1" : "0"); } catch (err) {} }
+  if (open && histShown()) loadHistory();
+}
+$("historyBtn").addEventListener("click", () => {
+  if (document.body.classList.contains("wide")) setWide(false);
+  setHistory(document.body.classList.contains("no-history"), !narrow());
+});
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape" && narrow() && !document.body.classList.contains("no-history")) setHistory(false);
+});
+
+// ---- light or dark (remembered; the <head> script sets it before the page is drawn) ----
+function setTheme(theme) {
+  const light = theme === "light", b = $("themeBtn");
+  document.documentElement.dataset.theme = light ? "light" : "dark";
+  b.textContent = light ? "\u263e" : "\u2600";
+  b.setAttribute("aria-pressed", String(light));
+  b.title = light ? "Dark theme" : "Light theme"; b.setAttribute("aria-label", b.title);
+  try { localStorage.setItem("jarvisTheme", light ? "light" : "dark"); } catch (err) {}
+  // The panels follow: the board, problem and 2D lessons by themselves (theme colours, read as they draw), the
+  // map page by its own "storage" event; a lesson's 3D scene or diagram is drawn again.
+  if (window.JarvisLesson && JarvisLesson.retheme) JarvisLesson.retheme();
+}
+$("themeBtn").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light"));
+setTheme(document.documentElement.dataset.theme);
+
+let savedHistory = null;
+try { savedHistory = localStorage.getItem("jarvisHistory"); } catch (err) {}
 try { setWide(localStorage.getItem("jarvisWide") === "1"); } catch (err) { setWide(false); }
+setHistory(!narrow() && savedHistory !== "0", false);
 function addAction(a) {
   const box = $("actions"); if (box.querySelector(".empty")) box.textContent = "";
   const cls = ["done", "claimed"].includes(a.status) ? "ok" : a.status === "cancelled" ? "ask" : "no";
@@ -452,14 +737,30 @@ function showTurnTrace(trace) {
   }
   if (!stagesBox.children.length) stagesBox.append(el("li", "empty", "No request stages yet."));
 }
+// ---- System (right): this run's numbers (telemetry.session_summary: numbers only) ----
+function seconds(ms) { return Number.isFinite(ms) ? (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`) : "-"; }
+function joules(j) { return Number.isFinite(j) ? (j < 1000 ? `${j.toFixed(j < 10 ? 1 : 0)} J` : `${(j / 1000).toFixed(2)} kJ`) : "-"; }
+function showSystem(s) {
+  const x = s.session && typeof s.session === "object" ? s.session : {}, n = v => Number.isFinite(v) ? v : 0;
+  $("sysRequests").textContent = String(n(x.requests));
+  $("sysRequestsSub").textContent = n(x.requests) ? `${n(x.answered)} answered · ${n(x.cancelled)} stopped` +
+    (n(x.failed) ? ` · ${n(x.failed)} failed` : "") : "none yet this run";
+  $("sysFirst").textContent = seconds(x.first_ms_last);
+  $("sysFirstSub").textContent = Number.isFinite(x.first_ms_median) ? `median ${seconds(x.first_ms_median)}` : "time to the first word";
+  $("sysModel").textContent = s.provider || "-";
+  $("sysModelSub").textContent = s.language ? `language ${s.language}` : "";
+  $("sysGpu").textContent = joules(x.gpu_j_last);
+  $("sysGpuSub").textContent = x.gpu !== true ? "not measured on this PC" :
+    Number.isFinite(x.gpu_j_total) ? `this run ${joules(x.gpu_j_total)}` : "per reply, once one is done";
+}
 function showState(s) {
   if (!s) return;
   document.body.dataset.mode = s.mode || "idle";
   // "ෆ්‍රයිඩේ (Friday)" is Friday too: the colours (teal) follow who's talking, not the exact name (4 Nov)
   document.body.dataset.speaker = /friday/i.test(s.speaker || "") ? "Friday" : "Jarvis";
   $("name").textContent = (s.speaker || "Jarvis").toUpperCase();
-  $("capWho").textContent = s.speaker || "Jarvis";
   $("status").textContent = LABELS[s.mode] || s.mode || "";
+  showSystem(s);
   $("lang").textContent = s.language || "-";
   $("model").textContent = s.provider || "-";
   showTurnTrace(s.turn);
@@ -510,6 +811,7 @@ function showState(s) {
   $("lessonBtn").hidden = !s.lesson;
   $("problemBtn").hidden = !s.problem;
   lastMode = s.mode || "idle";
+  fitHeader();                                            // the pills just changed: the header may wrap
   $("lessonMode").textContent = panel === "lesson" && lastMode !== "idle" ? (LABELS[lastMode] || "") : "";
 }
 async function sendText(text) {
@@ -524,6 +826,7 @@ $("typeBox").addEventListener("submit", async ev => {
   ev.preventDefault();
   const text = $("typed").value.trim(); if (!text) return;
   $("typed").value = "";
+  if (pastKey) closePast();                                 // writing again: back to the live chat
   if (!await sendText(text)) $("typed").value = text;
 });
 // ---- the panel over the orb: a map (news, weather), the board (working, formulas, graphs) or a lesson ----
@@ -572,6 +875,7 @@ function startExplore(e) {
 }
 function openPanel(kind) {
   if (panel === "lesson" && kind !== "lesson") leaveLesson();
+  if ($("panel").hidden) { unseen = 0; panelLabels(); }   // counts what is said while it covers the chat
   panel = kind; $("panel").hidden = false; $("panelName").textContent = PANEL_NAMES[kind] || "";
   $("wideTop").hidden = true;                             // the panel's bar has its own button
   $("mapFrame").hidden = kind !== "map"; $("board").hidden = kind !== "board"; $("mapOwn").hidden = kind !== "map";
@@ -586,6 +890,7 @@ function closePanel() {
   stopExplore(); stopProblem();
   panel = ""; $("panel").hidden = true; $("mapFrame").src = "about:blank"; tellJarvis("");
   $("wideTop").hidden = false;
+  unseen = 0; panelLabels(); scrollThread();                // back to the chat, at its newest line
 }
 function showMap(url) {
   if (!/^\/map(\?|$)/.test(String(url || ""))) return;          // only Jarvis's own map page
@@ -623,9 +928,37 @@ function startLesson(d, at, playing) {
   const dots = $("lessonDots"); dots.textContent = "";
   d.steps.forEach((st, i) => { const b = el("button", "", String(i + 1)); b.type = "button";
     b.title = st.say.slice(0, 120); b.addEventListener("click", () => post({ lesson: "goto", step: i })); dots.append(b); });
+  lessonSources(d);
   JarvisLesson.start(d, { stage: $("lessonStage"), formula: $("lessonFormula"),
     onSketchError: (step, msg) => post({ sketch_error: msg, step }) });
   lessonStep({ id: d.id, i: at || 0, playing: !!playing });
+}
+// Under the lesson, where its facts came from: the sources it was planned from (Wikipedia, papers, the web),
+// or a note that it comes from the model's own knowledge. A built-in, tested lesson needs neither.
+function lessonSources(d) {
+  const box = $("lessonSources"); box.textContent = ""; box.className = ""; box.removeAttribute("title");
+  const list = (Array.isArray(d.sources) ? d.sources : []).filter(s => s && typeof s.title === "string" && s.title)
+    .slice(0, 4);
+  // A paper's title already names its authors and year, a web result its site: only Wikipedia needs naming,
+  // once for pages in a row ("Wikipedia: Google Quantum AI, Willow processor").
+  const named = s => s.kind === "wikipedia" ? `Wikipedia: ${s.title}` : s.title;
+  if (list.length) {
+    box.append(document.createTextNode("Based on "));
+    list.forEach((s, i) => {
+      const again = i > 0 && s.kind === "wikipedia" && list[i - 1].kind === "wikipedia";
+      if (i) box.append(document.createTextNode(again ? ", " : "; "));
+      const words = again ? s.title : named(s);
+      const link = /^https:\/\//.test(s.url || "");
+      const a = el(link ? "a" : "span", "", words);
+      if (link) { a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+      box.append(a);
+    });
+    box.title = list.map(named).join("\n");
+  } else if (d.grounding === "general") {
+    box.className = "general";
+    box.textContent = d.checked > 0 ? "From general knowledge, not from the pages it found."
+      : "From general knowledge; no source was checked.";
+  }
 }
 function lessonStep(e) {
   if (!lessonData || e.id !== lessonId || panel !== "lesson") return;   // the user went to the map: stay there
@@ -653,7 +986,10 @@ document.addEventListener("drop", ev => { document.body.classList.remove("draggi
 document.addEventListener("paste", ev => { const f = [...(ev.clipboardData || {}).files || []].find(x => x.type.startsWith("image/"));
   if (f) { ev.preventDefault(); sendProblemFile(f); } });
 
-const COLOURS = ["#4de1ff", "#ffb43b", "#b48cff"];
+// The board's colours are the theme's (CSS variables), so a graph changes with light/dark without being
+// redrawn. SVG attributes don't take var(), so fill and stroke go in the element's style instead.
+const COLOURS = ["var(--cyan)", "var(--amber)", "var(--violet)"];
+const svgSet = (e, k, v) => (k === "fill" || k === "stroke") ? e.style.setProperty(k, v) : e.setAttribute(k, v);
 function maths(el, tex) {
   if (window.katex) {
     try { katex.render(tex, el, { displayMode: true, throwOnError: false, trust: false }); return; } catch (err) {}
@@ -665,12 +1001,12 @@ const fmt = v => (v === null || v === undefined || !isFinite(v)) ? "?" : String(
 function hoverSvg(svg, cands) {
   if (!cands.length) return;
   const NS = "http://www.w3.org/2000/svg", vb = svg.viewBox.baseVal;
-  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) svgSet(e, k, v); return e; };
   const g = mk("g", { visibility: "hidden", "pointer-events": "none", class: "tip" });
-  const guide = mk("line", { stroke: "#8fa7ba", "stroke-dasharray": "3 4", y1: 0, y2: vb.height });
-  const dot = mk("circle", { r: 5, fill: "none", stroke: "#eaf5ff", "stroke-width": 2 });
-  const box = mk("rect", { rx: 6, fill: "#03070dee", stroke: "#1c4766" });
-  const text = mk("text", { fill: "#eaf5ff", "font-size": 13 });
+  const guide = mk("line", { stroke: "var(--muted)", "stroke-dasharray": "3 4", y1: 0, y2: vb.height });
+  const dot = mk("circle", { r: 5, fill: "none", stroke: "var(--text)", "stroke-width": 2 });
+  const box = mk("rect", { rx: 6, fill: "var(--tip)", stroke: "var(--btn-line)" });
+  const text = mk("text", { fill: "var(--text)", "font-size": 13 });
   g.append(guide, dot, box, text); svg.append(g);
   svg.addEventListener("mousemove", e => {
     const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
@@ -705,17 +1041,17 @@ function graph(plots) {
   const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("class", "plot");
   const add = (tag, attrs, text) => { const e = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text;
+    for (const [k, v] of Object.entries(attrs)) svgSet(e, k, v); if (text !== undefined) e.textContent = text;
     svg.append(e); return e; };
   const ticks = (a, b) => { const step = Math.pow(10, Math.floor(Math.log10((b - a) / 5 || 1)));
     const k = [1, 2, 5, 10].find(m => (b - a) / (step * m) <= 8) * step; const out = [];
     for (let v = Math.ceil(a / k) * k; v <= b + 1e-9; v += k) out.push(+v.toFixed(10)); return out; };
-  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "#12314a" });
-    add("text", { x: X(v), y: H - 12, fill: "#8fa7ba", "font-size": 12, "text-anchor": "middle" }, String(v)); }
-  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "#12314a" });
-    add("text", { x: L - 6, y: Y(v) + 4, fill: "#8fa7ba", "font-size": 12, "text-anchor": "end" }, String(v)); }
-  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "#3a5a75" });
-  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "#3a5a75" });
+  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "var(--line)" });
+    add("text", { x: X(v), y: H - 12, fill: "var(--muted)", "font-size": 12, "text-anchor": "middle" }, String(v)); }
+  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--line)" });
+    add("text", { x: L - 6, y: Y(v) + 4, fill: "var(--muted)", "font-size": 12, "text-anchor": "end" }, String(v)); }
+  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "var(--grid)" });
+  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "var(--grid)" });
   plots.forEach((p, i) => {
     let d = "", pen = false;
     for (const [x, y] of p.points) {
@@ -754,16 +1090,16 @@ function figure2d(spec) {                 // curves (lines, markers), vector fie
   const py = (y1 - y0) * 0.06; y0 -= py; y1 += py;
   const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = y => T + (y1 - y) / (y1 - y0) * (H - T - B);
   const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("class", "plot");
-  const add = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e); return e; };
+  const add = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) svgSet(e, k, v); svg.append(e); return e; };
   const ticks = (a, b) => { const st = Math.pow(10, Math.floor(Math.log10((b - a) / 5 || 1))); const k = [1, 2, 5, 10].find(m => (b - a) / (st * m) <= 8) * st;
     const o = []; for (let v = Math.ceil(a / k) * k; v <= b + 1e-9; v += k) o.push(+v.toFixed(10)); return o; };
   const label = (v, log) => log ? "1e" + v : String(+v.toPrecision(6));
-  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "#12314a" });
-    const t = add("text", { x: X(v), y: H - 14, fill: "#8fa7ba", "font-size": 12, "text-anchor": "middle" }); t.textContent = label(v, lx); }
-  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "#12314a" });
-    const t = add("text", { x: L - 6, y: Y(v) + 4, fill: "#8fa7ba", "font-size": 12, "text-anchor": "end" }); t.textContent = label(v, ly); }
-  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "#3a5a75" });
-  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "#3a5a75" });
+  for (const v of ticks(x0, x1)) { add("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "var(--line)" });
+    const t = add("text", { x: X(v), y: H - 14, fill: "var(--muted)", "font-size": 12, "text-anchor": "middle" }); t.textContent = label(v, lx); }
+  for (const v of ticks(y0, y1)) { add("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--line)" });
+    const t = add("text", { x: L - 6, y: Y(v) + 4, fill: "var(--muted)", "font-size": 12, "text-anchor": "end" }); t.textContent = label(v, ly); }
+  if (y0 < 0 && y1 > 0) add("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "var(--grid)" });
+  if (x0 < 0 && x1 > 0) add("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: "var(--grid)" });
   let k = 0;
   (spec.bars || []).forEach(b => { const col = COLOURS[k++ % 3];
     b.points.forEach(([x, y]) => { const yy = fy(y), base = ly ? y0 : 0; if (yy === null) return;
@@ -900,15 +1236,15 @@ function onEvent(e) {
   else if (e.kind === "explore_cmd") { if (exploreApi) exploreApi.command(e); }
   else if (e.kind === "explore_close") { if (panel === "explore") closePanel(); }
   else if (e.kind === "state") showState(e.state);
-  else if (e.kind === "you") { $("capYou").textContent = e.text; addTalk("You", e.text); }
-  else if (e.kind === "jarvis") { withMaths($("capJarvis"), e.text); addTalk(e.speaker || "Jarvis", e.text); }
+  else if (e.kind === "you") { if (pastKey) closePast(); addTalk("You", e.text, e); }   // talking again: the live chat
+  else if (e.kind === "jarvis") addTalk(e.speaker || "Jarvis", e.text, e);
   else if (e.kind === "action") addAction(e);
 }
 
 fetch("/state").then(r => r.json()).then(d => {
   showState(d.state);
   for (const e of d.history || []) onEvent(e);
-  unseen = 0; wideLabels();                               // what was said before isn't new
+  unseen = 0; panelLabels();                              // what was said before isn't new
   if (d.state && d.state.problem_open) openProblem();     // opened while a problem is on
   // Opened while a lesson plays (the window was closed when it started): show it.
   if (d.state && d.state.lesson && d.state.lesson.playing && !lessonData) {
@@ -937,7 +1273,10 @@ for (let i = 0; i < N; i++) {                       // points spread evenly over
 const look = { idle: [0.15, 0.55, 0.92], listening: [0.35, 0.8, 1.0], thinking: [1.2, 0.75, 0.95],
                speaking: [0.5, 1.0, 1.05], paused: [0.05, 0.3, 0.85], gesture: [0.3, 0.7, 0.95] };
 let angle = 0, last = performance.now();
-function colour() { return getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#ffb43b"; }
+function colour() {                                // --orb: the same gold (or teal) in both themes
+  const css = getComputedStyle(document.body);
+  return css.getPropertyValue("--orb").trim() || css.getPropertyValue("--accent").trim() || "#ffb43b";
+}
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   const mode = document.body.dataset.mode, [spin, glow, size] = look[mode] || look.idle;

@@ -71,11 +71,9 @@ class Research:
     def wikipedia(self, query: str, lang: str = "en") -> Page | None:
         lang = lang if lang in ("en", "si", "ta") else "en"
         base = f"https://{lang}.wikipedia.org"
-        found = self._json(url_with(f"{base}/w/api.php", {"action": "opensearch", "search": query[:120],
-                                                          "limit": 1, "namespace": 0, "format": "json"}))
-        if not (isinstance(found, list) and len(found) > 1 and found[1]):
+        title = self._title(base, query)
+        if title is None:
             return None
-        title = found[1][0]
         page = self._json(f"{base}/api/rest_v1/page/summary/{quote(title.replace(' ', '_'), safe='')}")
         if not isinstance(page, dict) or not page.get("extract"):
             return None
@@ -85,6 +83,23 @@ class Research:
         if not picture.startswith("https://upload.wikimedia.org/"):
             picture = ""                             # only Wikimedia's own picture server
         return Page(page.get("title", title), page["extract"][:1500], url, picture)
+
+    def _title(self, base: str, query: str) -> str | None:
+        """The article's title: opensearch matches the start of a title ("Fourier series"); a phrase like
+        "how attention works in transformers" needs the full-text search. Offline: no second try."""
+        found = self._json(url_with(f"{base}/w/api.php", {"action": "opensearch", "search": query[:120],
+                                                          "limit": 1, "namespace": 0, "format": "json"}))
+        if found is None:
+            return None
+        if isinstance(found, list) and len(found) > 1 and found[1] and isinstance(found[1][0], str):
+            return found[1][0]
+        hits = self._json(url_with(f"{base}/w/api.php", {"action": "query", "list": "search", "srsearch": query[:200],
+                                                         "srlimit": 1, "srprop": "", "format": "json"}))
+        try:
+            title = hits["query"]["search"][0]["title"]
+        except (TypeError, KeyError, IndexError):
+            return None
+        return title if isinstance(title, str) and title else None
 
     def papers(self, query: str, since: int | None = None, limit: int = 5) -> list[Paper]:
         params = {"search": query[:160], "per-page": max(1, min(limit, 8)),

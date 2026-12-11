@@ -59,6 +59,7 @@ def map_data(world: World, alerts: list[Alert], focus: int | None = None, layer:
 
 HEAD = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+__THEME_HEAD__
 <meta name="jarvis-weather-layers" content="true">
 <title>__TITLE__</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -297,7 +298,8 @@ const flowLayer = new (CanvasLayer.extend({
     const frame = () => {
       ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = 'rgba(0,0,0,0.93)';
       ctx.fillRect(0, 0, size.x, size.y);
-      ctx.globalCompositeOperation = 'source-over'; ctx.strokeStyle = 'rgba(236,247,255,0.78)';
+      ctx.globalCompositeOperation = 'source-over';      // white streaks vanish on the light map: dark ones there
+      ctx.strokeStyle = isLight() ? 'rgba(15,27,38,0.6)' : 'rgba(236,247,255,0.78)';
       ctx.beginPath();
       for (const p of parts) {
         const ll = map.containerPointToLatLng([p.x, p.y]), u = at(fu, ll.lat, ll.lng), v = at(fv, ll.lat, ll.lng);
@@ -418,7 +420,7 @@ document.getElementById('radarOn').addEventListener('change', async e => {
 document.getElementById('flowOn').addEventListener('change', e => e.target.checked ? flowLayer.addTo(map) : map.removeLayer(flowLayer));
 document.getElementById('capsOn').addEventListener('change', e => { e.target.checked ? capLayer.addTo(map) : map.removeLayer(capLayer); relabel(); });
 for (const a of DATA.alerts) {
-  const c = DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff';
+  const c = ink(DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff');
   L.circleMarker([a.lat, a.lon], { radius: 11, color: c, fillColor: c, fillOpacity: 0.2, weight: 3, dashArray: '4 3' })
     .bindPopup(`<b>${esc(a.level)} alert: ${esc(a.kind)}</b><br>${esc(a.name)}<br>${esc(a.country)}<br>${esc(a.severity)}` +
                (a.url ? `<br><a href="${esc(a.url)}" target="_blank" rel="noopener">GDACS report</a>` : '')).addTo(map);
@@ -426,7 +428,7 @@ for (const a of DATA.alerts) {
 document.getElementById('alerts').innerHTML = DATA.alerts.map(a =>
   `<div class="row alert" data-lat="${Number(a.lat)}" data-lon="${Number(a.lon)}"><span>` +
   (a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.kind)}: ${esc(a.name)}</a>` : `${esc(a.kind)}: ${esc(a.name)}`) +
-  `<br><small>${esc(a.country || 'at sea')}</small></span><span style="color:${DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff'}">${esc(a.level)}</span></div>`).join('') ||
+  `<br><small>${esc(a.country || 'at sea')}</small></span><span style="color:${ink(DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff')}">${esc(a.level)}</span></div>`).join('') ||
   '<div class="meta">No current alerts.</div>';
 document.getElementById('alerts').addEventListener('click', e => {
   const row = e.target.closest('.row'); if (!row || e.target.closest('a')) return;
@@ -510,7 +512,7 @@ def page(world: World, alerts: list[Alert], title: str, now: datetime | None = N
                       separators=(",", ":")).replace("</", "<\\/")
     heading = html.escape(title)
     head = (HEAD.replace("__TITLE__", heading).replace("__NOW__", f"{now:%Y-%m-%d %H:%M}")
-            .replace("__TILES_CSS__", map_tiles.CSS).replace("__TILES_JS__", map_tiles.JS))
+            .replace("__THEME_HEAD__", map_tiles.HEAD).replace("__TILES_CSS__", map_tiles.CSS).replace("__TILES_JS__", map_tiles.JS))
     script = SCRIPT.replace("__CENTRE__", json.dumps([round(centre[0], 3), round(centre[1], 3)])).replace(
         "__ZOOM__", str(int(zoom)))
     return head.replace("__DATA__", data) + script

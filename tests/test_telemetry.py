@@ -310,3 +310,44 @@ def test_span_preserves_application_exception_when_telemetry_write_fails(monkeyp
 
     assert tel.write_error == "OSError"
     assert tel.path is None
+
+
+def test_session_summary_counts_this_run_with_numbers_only(tmp_path):
+    # The window's System panel (6 Dec): requests, time to the first word, GPU joules; never text.
+    counter = iter(range(0, 10_000_000, 20_000))                     # the card's energy counter, in mJ
+
+    class Meter:
+        def read_mj(self):
+            return next(counter)
+
+        def joules(self, start, end):
+            return (end - start) / 1000
+
+        def plausible(self, joules, seconds):
+            return True
+
+    tel = Telemetry(tmp_path / "t.jsonl")
+    assert tel.session_summary() == {"requests": 0, "answered": 0, "cancelled": 0, "failed": 0,
+                                     "first_ms_last": None, "first_ms_median": None, "gpu": False,
+                                     "gpu_j_last": None, "gpu_j_total": None}
+    tel.energy = Meter()
+    for first in (1200.0, 800.0, 3000.0):
+        turn = tel.turn(source="keyboard")
+        turn.marks["first_token"] = first                            # as Turn.mark would have set it
+        turn.finish(kind="chat", provider="groq")
+    tel.turn(source="voice").cancel("speech")
+    tel.turn(source="voice").fail("stt", "no audio")
+    summary = tel.session_summary()
+    assert summary["requests"] == 5 and summary["answered"] == 3
+    assert summary["cancelled"] == 1 and summary["failed"] == 1
+    assert summary["first_ms_last"] == 3000 and summary["first_ms_median"] == 1200
+    assert summary["gpu"] is True and summary["gpu_j_last"] == 20.0 and summary["gpu_j_total"] == 100.0
+    assert all(value is None or isinstance(value, (bool, int, float)) for value in summary.values())
+
+
+def test_session_summary_falls_back_to_the_whole_turn_without_marks():
+    tel = Telemetry.disabled()
+    turn = tel.turn(source="keyboard")
+    turn.finish(kind="built_in")
+    summary = tel.session_summary()
+    assert summary["answered"] == 1 and summary["first_ms_last"] is not None and summary["gpu"] is False

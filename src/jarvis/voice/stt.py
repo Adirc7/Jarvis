@@ -10,6 +10,8 @@ For every utterance:
 
 from __future__ import annotations
 
+import gc
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,16 +63,59 @@ def _mean_logprob(segments: list[Any]) -> float | None:
     return sum(lp * n for lp, n in pairs) / total if total else None
 
 
+class SpeechMemoryError(RuntimeError):
+    """The computer itself is short of memory for a speech model.
+
+    8 Dec: Friday heard nothing. Loading the 3 GB Sinhala model gave "mkl_malloc: failed to allocate
+    memory", Whisper was then moved to the CPU, which needs more of the same memory, failed again, and
+    stayed on the CPU for the session. Now nothing moves: the model isn't kept, the next request tries
+    again, and the app says why it didn't hear (said.py, "stt_no_memory").
+    """
+
+    def __init__(self, model: str, cause: BaseException):
+        self.model = model
+        self.cause = cause
+        which = f"the speech model {Path(model).name}" if model else "speech recognition"
+        super().__init__(f"the computer is short of memory for {which} ({type(cause).__name__}: {str(cause)[:160]})")
+
+
+# The graphics card's own memory: the CPU can still take over. The computer's memory: it can't.
+_GPU_MEMORY = re.compile(r"(cuda|cublas|cudnn).*(out of memory|alloc)|cudaErrorMemoryAllocation", re.I | re.S)
+_HOST_MEMORY = re.compile(r"mkl_malloc|bad[ _]?alloc|failed to allocate|memory allocation|not enough memory"
+                          r"|paging file is too small|out of memory|cannot allocate memory", re.I)
+
+
+def short_of_memory(exc: BaseException) -> str | None:
+    """'gpu' when the graphics card's memory ran out, 'host' when the computer's did, else None."""
+    if isinstance(exc, (SpeechMemoryError, MemoryError)):
+        return "host"
+    text = f"{type(exc).__name__}: {exc}"
+    if _GPU_MEMORY.search(text):
+        return "gpu"
+    return "host" if _HOST_MEMORY.search(text) else None
+
+
 def load_whisper(name: str, device: str = "cuda", compute_type: str = "int8_float16"):
-    """Load a model on the GPU if possible, else fall back to CPU int8."""
+    """Load a model on the GPU if possible, else fall back to CPU int8.
+
+    Not when the computer itself is short of memory: a load onto the graphics card reads the model
+    through ordinary memory first, and the CPU copy needs as much again and keeps it (SpeechMemoryError).
+    """
     from faster_whisper import WhisperModel
 
     if device == "cuda" and cuda_device_count() > 0:
         try:
             return WhisperModel(name, device="cuda", compute_type=compute_type)
         except Exception as exc:   # missing cuDNN, out of VRAM, ...
+            if short_of_memory(exc) == "host":
+                raise SpeechMemoryError(name, exc) from exc
             print(f"[stt] CUDA load failed ({exc}); using CPU")
-    return WhisperModel(name, device="cpu", compute_type="int8")
+    try:
+        return WhisperModel(name, device="cpu", compute_type="int8")
+    except Exception as exc:
+        if short_of_memory(exc):
+            raise SpeechMemoryError(name, exc) from exc
+        raise
 
 
 class Transcriber:
@@ -118,11 +163,30 @@ class Transcriber:
         name = self._model_name(lang)
         if name not in self._models:
             with self._tel.span("stt_load", model=name):
-                self._models[name] = self._loader(name)
+                try:
+                    self._models[name] = self._loader(name)
+                except SpeechMemoryError:
+                    raise
+                except Exception as exc:
+                    if short_of_memory(exc) == "host":
+                        raise SpeechMemoryError(name, exc) from exc
+                    raise
         return self._models[name]
 
-    def prepare(self, lang: Language) -> None:
-        """Load and run once the model for `lang`, after a switch to it (a 3 GB Sinhala model takes seconds)."""
+    def _no_memory(self, exc: BaseException, model: str = "", when: str = "request") -> SpeechMemoryError:
+        """The error to report for `exc`, once whatever the failed load left behind is let go."""
+        gc.collect()
+        err = exc if isinstance(exc, SpeechMemoryError) else SpeechMemoryError(model, exc)
+        self._tel.log("stt_no_memory", model=Path(err.model).name, when=when,
+                      error=f"{type(err.cause).__name__}: {err.cause}"[:200])
+        return err
+
+    def prepare(self, lang: Language) -> Exception | None:
+        """Load and run once the model for `lang`, after a switch to it (a 3 GB Sinhala model takes seconds).
+
+        Returns what went wrong, or None. A SpeechMemoryError is worth saying at once, before the user
+        talks to a Friday who can't hear (app.py, _speech_model_ready); the rest the real request reports.
+        """
         silence = np.zeros(16000, np.float32)
         try:
             segments, _ = self.model(lang).transcribe(silence, language=lang.whisper_code, beam_size=1,
@@ -131,6 +195,10 @@ class Transcriber:
                 pass
         except Exception as exc:  # noqa: BLE001 - the real request reports its own error
             self._tel.log("stt_prepare_failed", model=self._model_name(lang), error=f"{type(exc).__name__}: {exc}"[:200])
+            if short_of_memory(exc) == "host":
+                return self._no_memory(exc, self._model_name(lang), "switch")
+            return exc
+        return None
 
     def _detects_language(self) -> bool:
         return bool(self._settings.get("stt.detect_language", True)) and len(self._lm.languages) > 1
@@ -148,7 +216,13 @@ class Transcriber:
         warmed: set[str] = set()
         for lang in (None, self._lm.current):
             name = self._model_name(lang)
-            model = self.model(lang)
+            try:
+                model = self.model(lang)
+            except SpeechMemoryError as exc:     # Jarvis still starts; the first request tries again
+                self._no_memory(exc, name, "start")
+                print(f"[stt] Not enough free memory to load {Path(name).name} now; "
+                      "it will be tried again when you speak. Closing other apps helps.")
+                continue
             if name in warmed:
                 continue
             warmed.add(name)
@@ -170,14 +244,27 @@ class Transcriber:
         try:
             return self._transcribe(audio)
         except Exception as exc:
+            if short_of_memory(exc) == "host":      # the CPU would need more of it: stay, and say so
+                self._raise_no_memory(exc)
             if self.on_cpu or self._cpu_loader is None:
                 raise
             self._tel.log("stt_fallback_cpu", error=f"{type(exc).__name__}: {exc}"[:300])
-            print(f"[stt] Speech recognition failed on the graphics card ({type(exc).__name__}); "
-                  "moving Whisper to the CPU.")
+            # Not "on the graphics card": a model that failed to load there may already be on the CPU.
+            print(f"[stt] Speech recognition failed ({type(exc).__name__}); loading Whisper on the CPU instead.")
             self._models.clear()
             self._loader, self.on_cpu = self._cpu_loader, True
+        try:
             return self._transcribe(audio)
+        except Exception as exc:
+            if short_of_memory(exc) == "host":
+                self._raise_no_memory(exc)
+            raise
+
+    def _raise_no_memory(self, exc: Exception) -> None:
+        err = self._no_memory(exc)
+        if err is exc:
+            raise exc
+        raise err from exc
 
     def _transcribe(self, audio: np.ndarray) -> TranscriptResult:
         start = time.perf_counter()

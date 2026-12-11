@@ -17,6 +17,10 @@ model can fix it). A web page elsewhere can't
 send one: the request must come from the window's own address (Origin), carry
 the window's secret (a random token in the page, which other sites can't
 read), and be JSON (so a plain form can't fake it).
+
+The saved chats (GET /history, the sidebar) are the whole conversation
+archive, not just the last few turns like /state, so reading them needs the
+same token.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import hmac
 import json
 import os
 import queue
+import re
 import secrets
 import sys
 import threading
@@ -34,7 +39,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 PAGE = Path(__file__).with_name("index.html")
 ICON = Path(__file__).with_name("jarvis.ico")
@@ -48,6 +53,8 @@ PROBLEM_ACTIONS = ("part", "hint", "step", "back", "solution", "check", "practic
 # a photo or a PDF of a problem (POST /upload): what the page may send, and how big
 UPLOAD_TYPES = ("image/png", "image/jpeg", "image/webp", "application/pdf")
 UPLOAD_MAX = 12 * 1024 * 1024
+# a chat in the history sidebar (memory/archive.py): a Jarvis run's id, or a day for old imported rows
+CHAT_KEY = re.compile(r"[0-9A-Za-z_-]{1,64}|day:\d{4}-\d{2}-\d{2}")
 
 
 def open_page(url: str, browser: str = "edge") -> None:
@@ -118,11 +125,13 @@ class LiveView:
                  lesson: Callable[[], dict | None] = lambda: None,
                  figure: Callable[[str, str], Path | None] = lambda run, name: None,
                  problem: Callable[[], dict | None] = lambda: None,
-                 on_upload: Callable[[str, bytes], None] | None = None):
+                 on_upload: Callable[[str, bytes], None] | None = None,
+                 chats: Callable[[str, str], dict] = lambda query, session: {"enabled": False}):
         self.snapshot, self.port, self.map_file, self.poll_s = snapshot, port, map_file, poll_s
         self.on_text, self.on_ui, self.board, self.lesson = on_text, on_ui, board, lesson
         self.figure = figure                             # a MATLAB figure: (run folder, file) -> its PNG
         self.problem, self.on_upload = problem, on_upload  # the worked problem; a photo or PDF of one
+        self.chats = chats                               # the history sidebar: (search, chat key) -> JSON
         self.token = secrets.token_urlsafe(24)           # in the page; proves a POST came from it
         self.history: deque[dict] = deque(maxlen=60)     # a page opened later still sees recent turns
         self._clients: list[queue.Queue] = []
@@ -173,6 +182,15 @@ class LiveView:
             def _host_ok(self) -> bool:
                 host = (self.headers.get("Host") or "").lower()
                 return host in (f"127.0.0.1:{view.port}", f"localhost:{view.port}")
+
+            def _origin_ok(self) -> bool:
+                return (self.headers.get("Origin") or "") in (f"http://127.0.0.1:{view.port}",
+                                                              f"http://localhost:{view.port}")
+
+            def _token_ok(self) -> bool:
+                """The page's secret: other sites can't read it, so they can't send it."""
+                token = (self.headers.get("X-Jarvis-Token") or "").encode("latin-1", "replace")
+                return hmac.compare_digest(token, view.token.encode())
 
             def _send(self, code: int, body: bytes, kind: str, policy: str = "") -> None:
                 self.send_response(code)
@@ -233,8 +251,30 @@ class LiveView:
                     self._send(200, EXPLORE_JS.read_bytes(), "text/javascript; charset=utf-8")
                 elif path == "/events":
                     self._events()
+                elif path == "/history":
+                    self._history()
                 else:
                     self._send(404, b"not found", "text/plain")
+
+            def _history(self) -> None:
+                """Saved chats for the sidebar: the whole archive, so only the page (its token) may read it."""
+                if not self._token_ok():
+                    self._send(403, b"forbidden", "text/plain")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+                except ValueError:
+                    params = {"session": ["?"]}
+                session = (params.get("session") or [""])[0]
+                query = (params.get("q") or [""])[0][:200]
+                if session and not CHAT_KEY.fullmatch(session):
+                    self._send(400, b"no such chat", "text/plain")
+                    return
+                try:
+                    body = view.chats(query, session)
+                except Exception:  # noqa: BLE001 - a broken archive must not break the window
+                    body = {"enabled": True, "error": "The saved chats couldn't be read."}
+                self._send(200, json.dumps(body, default=str).encode(), "application/json")
 
             def _events(self) -> None:
                 q: queue.Queue = queue.Queue()
@@ -279,11 +319,8 @@ class LiveView:
                 if handler is None:
                     self._send(405, b"read only", "text/plain")
                     return
-                origin = self.headers.get("Origin") or ""
-                token = self.headers.get("X-Jarvis-Token") or ""
                 kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                if (not self._host_ok() or origin not in (f"http://127.0.0.1:{view.port}", f"http://localhost:{view.port}")
-                        or not hmac.compare_digest(token, view.token) or kind != "application/json"):
+                if not (self._host_ok() and self._origin_ok() and self._token_ok() and kind == "application/json"):
                     self._send(403, b"forbidden", "text/plain")
                     return
                 try:
@@ -304,11 +341,8 @@ class LiveView:
             def _upload(self, raw: bytes, size: int) -> None:
                 """A photo or PDF of a problem: only from the page (its address and token), only those
                 types, at most 12 MB."""
-                origin = self.headers.get("Origin") or ""
-                token = self.headers.get("X-Jarvis-Token") or ""
                 kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                if (not self._host_ok() or origin not in (f"http://127.0.0.1:{view.port}", f"http://localhost:{view.port}")
-                        or not hmac.compare_digest(token, view.token)):
+                if not (self._host_ok() and self._origin_ok() and self._token_ok()):
                     self._send(403, b"forbidden", "text/plain")
                     return
                 if view.on_upload is None or kind not in UPLOAD_TYPES:

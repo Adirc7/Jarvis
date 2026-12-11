@@ -177,6 +177,19 @@ def test_wikipedia_and_papers():
     assert abstract_from(None) == ""
 
 
+def test_a_phrase_wikipedia_cant_match_by_title_is_found_by_full_text_search():
+    web = Web({"opensearch": json.dumps(["how attention works", [], [], []]),
+               "srsearch": json.dumps({"query": {"search": [{"title": "Attention (machine learning)"}]}}),
+               "page/summary": json.dumps({"title": "Attention (machine learning)",
+                                           "extract": "Attention weighs the parts of the input."})})
+    page = Research(get=web).wikipedia("how attention works in transformers")
+    assert page.title == "Attention (machine learning)" and "list=search" in web.asked[1]
+    nothing = Web({"opensearch": json.dumps(["zorblax", [], [], []]), "srsearch": json.dumps({"query": {"search": []}})})
+    assert Research(get=nothing).wikipedia("zorblax") is None
+    offline = Web({})
+    assert Research(get=offline).wikipedia("entropy") is None and len(offline.asked) == 1   # no second try
+
+
 # ---- maths --------------------------------------------------------------------------------
 @pytest.mark.parametrize("task, expression, kw, expect", [
     ("integrate", "x^2 sin(x)", {}, "-x^2*cos(x) + 2*x*sin(x) + 2*cos(x)"),

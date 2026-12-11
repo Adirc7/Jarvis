@@ -7,7 +7,7 @@
 // The surface is a sphere pushed in and out by 3D noise, drawn by ray marching in a fragment shader. What
 // Jarvis is doing (body[data-mode]) sets how it moves: idle breathes slowly; listening draws in, calm, and
 // ripples with your voice; thinking swirls; speaking swells and ripples with his own voice. The colour is
-// --accent: gold for Jarvis, teal for Friday.
+// --orb (else --accent): gold for Jarvis, teal for Friday, in both themes.
 window.JarvisOrb = (function () {
   "use strict";
   const VERT = "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }";
@@ -114,7 +114,8 @@ void main() {
     for (const key in look) cur[key] += (look[key] - cur[key]) * k;
     const want = targetLevel(now);
     level += (want - level) * (1 - Math.exp(-dt * (want > level ? 25 : 8)));     // fast up, slower down
-    const accent = hexToRgb(getComputedStyle(document.body).getPropertyValue("--accent").trim());
+    const css = getComputedStyle(document.body);    // --orb: the same gold (teal) in the light theme too
+    const accent = hexToRgb(css.getPropertyValue("--orb").trim() || css.getPropertyValue("--accent").trim());
     for (let i = 0; i < 3; i++) col[i] += (accent[i] - col[i]) * k;
     const t = now / 1000, breathe = 0.012 * Math.sin(t * 1.3);
     const speakingAmp = mode === "speaking" ? 0.09 * level : 0, listeningAmp = mode === "listening" ? 0.06 * level : 0;

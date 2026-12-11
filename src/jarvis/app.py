@@ -41,6 +41,7 @@ from .agent.llm import FallbackLLM, LLMUnavailable, ToolCall, configured_provide
 from .agent.local_model import ManagedOllama
 from .agent.router import KeywordRouter, RouteDecision, Router
 from .bus import EventBus
+from .claims import claimed_action
 from .config import Settings
 from .events import (
     GestureEvent,
@@ -55,6 +56,7 @@ from .events import (
 )
 from .greeting import FULL, Greeter, Presence, fill, greeting_kind
 from .killswitch import HotkeyListener, Once
+from .knowledge.grounding import Source
 from .knowledge.world_weather_map import supports_layers
 from .language import LanguageManager, normalize, stray_letters
 from .lesson_mode import GROUP_NOTE as LESSON_NOTE
@@ -81,6 +83,7 @@ from .tools.mcp import McpTools
 from .tools.python_runner import PythonTools
 from .tools.web import TOOL_SPECS, WebTools
 from .voice.sink import TextSink
+from .voice.stt import SpeechMemoryError
 
 HISTORY_TURNS = 12
 _PREFERENCE_TURN = ContextVar("jarvis_preference_turn", default=None)
@@ -342,6 +345,11 @@ def _script_slips(reply: str) -> dict:
     return {}
 
 
+def _acted(turn: Turn | None) -> bool:
+    """Whether a tool really did something in this turn (its trace has a completed Tool step)."""
+    return turn is not None and any(s.stage is TurnStage.TOOL and s.status == "completed" for s in turn.steps)
+
+
 @dataclass(frozen=True)
 class ToolSaid:
     """What a PC tool did, said like a web tool's reply (tool name for the logs, words to say)."""
@@ -424,6 +432,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self._quit = asyncio.Event()             # /quit typed in the window, or the window closed
         self.pc = None                           # this computer (machines.py), noted when Jarvis starts
         self.panel = ""                          # what the window shows over the orb: map, board, lesson or nothing
+        self._acted_last_turn = False            # a tool really did something last turn (_unbacked_claim)
         self._init_lessons()                     # visual lessons (lesson_mode.py)
         self.recent_kinds: list[str] = []        # what the last fetch was about (news, weather, ...)
         self._input = input                      # the console (tests give lines instead)
@@ -534,6 +543,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self._round = None                     # a /mood round being recorded (perception/emotion.LabelRound)
         self._heard_this_turn = None           # the hint for the reply being made now
         self._turn_lock = asyncio.Lock()      # one request at a time, in the order they came
+        self._memory_warnings: set[asyncio.Task] = set()   # "short of memory" lines waiting their turn
         self._active_turns: set[asyncio.Task] = set()
         self._ollama = ManagedOllama()
         self._ollama_start = None
@@ -671,7 +681,31 @@ class App(LessonMode, ExploreMode, ProblemMode):
             ears = getattr(self.transcriber, "prepare", None)
             if ears is not None and getattr(self, "_stt_executor", None) is not None:
                 # its own speech model (Sinhala's), loaded now rather than on the first question
-                self.bus.loop.run_in_executor(self._stt_executor, ears, self.lang.current)
+                lang = self.lang.current
+                ready = self.bus.loop.run_in_executor(self._stt_executor, ears, lang)
+                ready.add_done_callback(lambda done: self._speech_model_ready(done, lang))
+
+    def _speech_model_ready(self, done: asyncio.Future, lang) -> None:
+        """After a switch: if the new language's speech model couldn't load for lack of memory, say so
+        now, before the user talks to a Friday who can't hear (8 Dec)."""
+        if done.cancelled() or done.exception() is not None or not isinstance(done.result(), SpeechMemoryError):
+            return
+        self.out(f"[stt] {lang.name}'s speech model couldn't load: {done.result()}")
+        task = self.bus.loop.create_task(self._warn_no_memory(lang))
+        self._memory_warnings.add(task)
+        task.add_done_callback(self._memory_warnings.discard)
+
+    async def _warn_no_memory(self, lang) -> None:
+        async with self._turn_lock:                       # after the switch's own reply
+            if self.lang.current.code != lang.code or self.state.mode is Mode.LISTENING:
+                return                                    # gone on, or talking: their request says it
+            await self._say_short_of_memory("stt_no_memory_switch")
+
+    async def _say_short_of_memory(self, key: str, token: CancelToken | None = None) -> None:
+        lang = self.lang.current
+        line = said(key, lang.code)
+        self._show("action", tool="speech", status="failed", text=line)
+        await self.sink.say(line, lang, token or self.state.token())
 
     def system_prompt(self, question: str = "") -> str:
         prompt = self.persona.system_prompt(
@@ -713,6 +747,10 @@ class App(LessonMode, ExploreMode, ProblemMode):
         wanted = groups - IN_CASE_GROUPS
         if route == "teach" and not GROUP_WORDS["maths"].search(question):
             wanted.discard("maths")
+        if "visual" in groups and self._asks_to_see(question):
+            # Asked to see it, not offered in case (6 Dec: "explain Hawking's theory and show it" matched
+            # two old chats, the archive took the lesson tool away, and Jarvis only talked).
+            wanted.add("visual")
         if route == "command":
             why = "command"
         elif wanted or TOOL_WORDS.search(question) or DESK_WORDS.search(question):
@@ -977,6 +1015,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 async with self._turn_lock:
                     self._show("you", text=text, source=source)
                     reply = await self._handle_text(text, source, turn, token)
+                    self._acted_last_turn = _acted(turn)
                     if token.cancelled:
                         turn.cancel("after_answer")
                     elif not turn.finished:
@@ -1086,7 +1125,13 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 and self.history and self.history[-1].get("content") == reply):
             self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
             self.memory.save()
-        self._show("jarvis", text=reply, speaker=self._speaker())
+        # The model that made this reply, from this turn's own trace (llm.last_provider is never
+        # reset, so a timer or a command answered without a model would show the last one).
+        provider = "" if turn is None else next(
+            (str(s.data.get("provider") or "") for s in reversed(turn.steps)
+             if s.stage is TurnStage.MODEL and s.status in ("completed", "fallback")), "")
+        self._show("jarvis", text=reply, speaker=self._speaker(),
+                   provider="" if provider in ("unknown", "none") else provider)
         self._tables_to_board(reply)
         self._lesson_noted(question, reply)          # offered to show it? (lesson_mode.py)
         if self.coach is not None:
@@ -1379,18 +1424,50 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                            offered_tool_names)
         if self.web is not None and self.web.web_results():
             self.web.clear_search()          # an ordinary answer supersedes the old result choice
+        claim = self._unbacked_claim(reply, turn)
+        if claim is not None:
+            # It said it did something and nothing did (claims.py): put it right now, and keep the
+            # correction in the history so the next turn doesn't build on it.
+            line = said(f"claimed_{claim}" if claim in ("show", "remind") else "claimed_did", lang.code)
+            await self.sink.say(line, lang, token)
+            reply = f"{reply.rstrip()}\n\n{line}"
+            self.telemetry.log("claimed_action", kind=claim, route=decision.route,
+                               tools_offered=bool(offered_tool_names))
         self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
         if self.memory.enabled and self.settings.get("memory.keep_conversation", True):
             self.memory.set_recent(self.history[-HISTORY_TURNS * 2:])
             self.memory.save()
-        if self.standin is not None and self.standin.save and not token.cancelled:
+        if self.standin is not None and self.standin.save and not token.cancelled and claim is None:
+            # (A false claim isn't kept as an answer for the stand-in to learn from.)
             self._standin_executor.submit(self.standin.add, text, reply, route=decision.route, lang=lang.code,
                                           provider=self.llm.last_provider or "",
                                           session=str(getattr(self.telemetry, "session_id", "") or ""))
-        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(reply))
+        turn.step(TurnStage.OUTPUT, language=lang.code, persona=self._speaker(), chars=len(reply),
+                  **({"unbacked_claim": claim} if claim else {}))
         turn.finish(kind="chat", provider=self.llm.last_provider, route=decision.route, language=lang.code,
-                    chars=len(reply), cancelled=token.cancelled, **_script_slips(reply))
+                    chars=len(reply), cancelled=token.cancelled, **_script_slips(reply),
+                    **({"unbacked_claim": claim} if claim else {}))
         return reply
+
+    def _unbacked_claim(self, reply: str, turn: Turn) -> str | None:
+        """The action a plain reply says was done (claims.py), when nothing backs it; else None.
+
+        Backed: a tool ran this turn; for "show", something is in the window now; for "remind", a
+        reminder is waiting; for the rest, a tool did something last turn ("thanks" -> "You're
+        welcome, I've opened it"). The 6 Dec reply had none of these: no tools that turn, an empty
+        window, and "The board is now displayed"."""
+        kind = claimed_action(reply)
+        if kind is None or _acted(turn):
+            return None
+        if kind == "show":
+            return None if self.panel else kind
+        if kind == "remind":
+            try:
+                waiting = bool(self.reminders is not None and self.reminders.pending())
+            except Exception:  # noqa: BLE001 - can't tell, so don't say it wasn't done
+                waiting = True
+            return None if waiting else kind
+        return None if self._acted_last_turn else kind
 
     # ---- your stand-in model (standin/, docs/TRAINING_STANDIN.md) --------------------------------
     def _make_standin(self):
@@ -1791,6 +1868,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         lang = self.lang.current
         done = None
         fetched: list[tuple[str, str]] = []                 # (kind, data for the model)
+        found: list[Source] = []                             # the same, as sources a lesson can rest on and show
         lesson_call = problem_call = None
         for call in calls:
             if token.cancelled:
@@ -1819,6 +1897,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 data = outcome.result.data if outcome.result is not None else {}
                 if outcome.acted and data.get("for_model"):
                     fetched.append((data.get("kind", "research"), data["for_model"]))
+                    found.extend(Source(**s) for s in data.get("sources", []) if isinstance(s, dict)
+                                 and set(s) == {"kind", "title", "url", "text"})
                 elif outcome.status == "refused":
                     # The model's arguments didn't check out (a slip): answer in words rather than say
                     # "I can't do that one" to a question that has an answer.
@@ -1919,6 +1999,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 if result is not None and result.article is not None:
                     article = result.article
                     fetched.append(("web", self._web_article_block(article)))
+                    found.append(Source("web", f"{article.source}: {article.title}"[:160], article.url,
+                                        " ".join(article.text.split())[:1100]))
                     self._show("action", tool="web_read", status="done",
                                text=f"Read {article.source}: {article.title}")
             else:
@@ -1936,7 +2018,7 @@ class App(LessonMode, ExploreMode, ProblemMode):
         if lesson_call is not None and not token.cancelled:
             self.telemetry.log("model_tool", name="show_lesson", ok=True, arguments=lesson_call.arguments[:200])
             turn.step(TurnStage.TOOL, name="show_lesson")
-            return await self._lesson_from_tool(lesson_call.arguments, text, turn, token)
+            return await self._lesson_from_tool(lesson_call.arguments, text, turn, token, found=found)
         if fetched and not token.cancelled:
             if all(kind == "matlab" for kind, _ in fetched):
                 route = "teach"                     # explaining what MATLAB did is teaching, not writing code
@@ -1977,7 +2059,17 @@ class App(LessonMode, ExploreMode, ProblemMode):
                 "lesson": self._lesson_snapshot(), "mood": self._mood_for_window(),
                 "personalization": self._personalization_for_window(),
                 "turn": self.telemetry.turn_snapshot(),
+                "session": self.telemetry.session_summary(),
                 "problem": self._problem is not None, "problem_open": self._problem is not None and self.panel == "problem"}
+
+    def _window_chats(self, query: str, session: str) -> dict[str, Any]:
+        """The window's history sidebar: saved chats (search them), or one chat's exchanges."""
+        if self.archive is None:
+            return {"enabled": False}
+        if session:
+            return {"enabled": True, "session": session, "exchanges": self.archive.exchanges(session)}
+        return {"enabled": True, "now": self.telemetry.session_id, "count": self.archive.stats()["count"],
+                "sessions": self.archive.sessions(query)}
 
     def _mood_for_window(self) -> str:
         if self.heard is None or time.monotonic() - self._heard_at > 60:
@@ -2012,7 +2104,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
                                  board=lambda: self.info.board if self.info is not None else None,
                                  lesson=self._lesson_data,
                                  figure=self._figure,
-                                 problem=self._problem_data, on_upload=self._window_upload)
+                                 problem=self._problem_data, on_upload=self._window_upload,
+                                 chats=self._window_chats)
             url = self.view.start()
         except OSError as exc:                       # the port is taken (another Jarvis running?)
             self.view = None
@@ -2431,6 +2524,8 @@ class App(LessonMode, ExploreMode, ProblemMode):
             self.out(f"[speech recognition failed] {exc}")
             self.state.mode = Mode.IDLE
             turn.fail("speech_to_text", exc, kind="stt_error")
+            if isinstance(exc, SpeechMemoryError):   # 8 Dec: Friday went quiet and only the console said why
+                await self._say_short_of_memory("stt_no_memory", token)
             return None
         turn.mark("stt_done")
         turn.context.input_chars = len(result.text)

@@ -23,9 +23,20 @@ import time
 from typing import Any
 
 from .agent.llm import LLMUnavailable
+from .knowledge.grounding import (
+    Source,
+    SourceCache,
+    for_window,
+    gather_sources,
+    needs_lookup,
+    quick,
+    sources_block,
+    topic_query,
+)
 from .knowledge.lessons import (
     Lesson,
     PlanError,
+    PlanUnsure,
     lesson_for_the_model,
     learning_lesson,
     parse_plan,
@@ -35,6 +46,7 @@ from .knowledge.lessons import (
     sketch_prompt,
 )
 from .language import normalize
+from .said import unavailable
 from .state import Mode
 
 OFFER_NOTE = ("Jarvis's window can show a visual lesson: he explains step by step while it shows simulations, 3D "
@@ -91,9 +103,14 @@ SHOW_IT = re.compile(
     r"(?:\s+(?:it|that|this|please|visually|in 3d|in three d|on (?:the )?(?:screen|window)|to me|for me|now|then))*$")
 SHOW_IT_SI = {"pennanna", "penanna", "eka pennanna", "meka pennanna", "පෙන්නන්න", "ඒක පෙන්නන්න", "මේක පෙන්නන්න",
               "පෙන්වන්න", "ඒක පෙන්වන්න"}
+# 6 Dec: "Would you like me to display that visual now?" wasn't seen as an offer, so "yes please" went to
+# the model with no tools, and it said "The board is now displayed" with nothing shown.
 OFFERED = re.compile(
-    r"(?:want|shall|should|would you like|like|may)\b[^?.!]{0,40}?\b(?:show|visuali[sz]e|draw|animate|simulate|"
-    r"demonstrate|see it|see this|see that)\b[^?]{0,80}\?\s*$|(?:පෙන්නන්න|පෙන්වන්න)[^?]{0,30}\?\s*$",
+    r"(?:want|shall|should|would you like|like|may|can i|could i)\b[^?.!]{0,40}?\b(?:show|display|"
+    r"visuali[sz]e|draw|animate|simulate|demonstrate|illustrate|sketch|plot|see it|see this|see that|"
+    r"put (?:it|this|that) on|open (?:a |the )?(?:lesson|board|visual)|"
+    r"(?:a |the )?(?:diagram|visual|animation|simulation|picture|illustration|lesson))\b[^?]{0,80}\?\s*$|"
+    r"(?:පෙන්නන්න|පෙන්වන්න)[^?]{0,30}\?\s*$",
     re.IGNORECASE)
 YES_WORDS = {"yes", "yeah", "yep", "yup", "ya", "yah", "sure", "ok", "okay", "alright", "please", "definitely",
              "absolutely", "course", "ow", "ou", "ov", "hari", "ha", "හා", "ඔව්", "හරි", "ඔව", "pennanna",
@@ -121,6 +138,12 @@ WORDS = {
     "failed": {"en": "Sorry, I couldn't put that lesson together. Ask me again, or ask about one part of it.",
                "si": "සමාවෙන්න, මට ඒ පාඩම හදන්න බැරි වුණා. ආයෙත් අහන්න, නැත්නම් එක කොටසක් ගැන අහන්න.",
                "ta": "மன்னிக்கவும், அந்தப் பாடத்தை உருவாக்க முடியவில்லை. மீண்டும் கேளுங்கள்."},
+    "unsure": {"en": "I couldn't find reliable information on that, so I won't draw something that might be wrong. "
+                     "Tell me a bit more about it, or ask me to search the web.",
+               "si": "ඒ ගැන විශ්වාස කරන්න පුළුවන් තොරතුරු මට හම්බ වුණේ නෑ, ඒ නිසා වැරදි වෙන්න පුළුවන් දෙයක් මම අඳින්නේ "
+                     "නෑ. ඒ ගැන තව ටිකක් කියන්න, නැත්නම් web එකේ හොයන්න කියන්න.",
+               "ta": "அதைப் பற்றி நம்பகமான தகவல் கிடைக்கவில்லை, அதனால் தவறாக இருக்கக்கூடியதை வரைய மாட்டேன். "
+                     "இன்னும் கொஞ்சம் சொல்லுங்கள், அல்லது இணையத்தில் தேடச் சொல்லுங்கள்."},
     "no_window": {"en": "My window isn't running, so I can't show it here.",
                   "si": "මගේ වින්ඩෝ එක වැඩ කරන්නේ නෑ, ඒ නිසා පෙන්නන්න බෑ.",
                   "ta": "என் சாளரம் இயங்கவில்லை, அதனால் காட்ட முடியாது."},
@@ -194,6 +217,7 @@ class LessonMode:
         self._last_route = ""
         self._sketch_fixes: set[int] = set()
         self._lesson_question = ""
+        self._lesson_sources_cache = SourceCache()      # topic -> what was looked up, for an hour
 
     def _lesson_words(self, key: str) -> str:
         options = WORDS[key]
@@ -231,10 +255,23 @@ class LessonMode:
     def _visual_offered(self, text: str, route: str) -> bool:
         """Offer show_lesson to the model this turn? Only with a window to show it in."""
         return self.view is not None and (route in ("teach", "maths") or bool(VISUAL_WORDS.search(text))
-                                          or self.panel == "lesson")
+                                          or self.panel == "lesson" or self._yes_to_last_explanation(text))
 
-    async def _lesson_from_tool(self, arguments: str, text: str, turn, token) -> str:
-        """The model called show_lesson."""
+    def _asks_to_see(self, text: str) -> bool:
+        """The user wants to see it: words for showing (even half heard: Whisper wrote "show
+        individualizing" for "show visualizing", 6 Dec), or a yes right after an explanation."""
+        return bool(VISUAL_WORDS.search(text)) or self._yes_to_last_explanation(text)
+
+    def _yes_to_last_explanation(self, text: str) -> bool:
+        """"Yes please" just after an explanation: its last line may offer a visual in words OFFERED
+        doesn't know, so the model gets show_lesson and can keep its word."""
+        last = self.history[-1] if self.history else None
+        return (self._teachable is not None and said_yes(text) and last is not None
+                and last.get("role") == "assistant" and last.get("content") == self._teachable[1])
+
+    async def _lesson_from_tool(self, arguments: str, text: str, turn, token,
+                                found: list[Source] | None = None) -> str:
+        """The model called show_lesson; `found` is what it looked up in the same turn (look_up, a web page)."""
         try:
             args = json.loads(arguments or "{}")
         except ValueError:
@@ -245,10 +282,54 @@ class LessonMode:
         question = resolved_topic if asks_to_see_it(text) or said_yes(text) else text
         context = self.history[-1]["content"] if self.history and self.history[-1]["role"] == "assistant" else ""
         context = f"Original user request: {text[:700]}\nResolved visual topic: {resolved_topic}\n{context}"
-        return await self._lesson(question, context, text, turn, token, how="tool")
+        return await self._lesson(question, context, text, turn, token, how="tool", found=found,
+                                  query=topic_query(topic))
+
+    # ---- looking it up --------------------------------------------------------------------------
+    async def _lesson_sources(self, question: str, context: str, query: str, lang, token,
+                              found: list[Source] | None) -> list[Source]:
+        """What the lesson rests on: what the model already looked up this turn, a recent lookup of the same
+        topic, or a quick one now (Wikipedia; papers or the web when they fit), while the intro is spoken."""
+        if found:
+            self._flag_injection(sources_block(found), ["research"])
+            return list(found)
+        query = query or topic_query(question)
+        if (not self.settings.get("lessons.look_up", True) or not needs_lookup(query)
+                or learning_lesson(question, context, lang.name) is not None):
+            return []
+        cached = self._lesson_sources_cache.get(query)
+        started = time.perf_counter()
+        if cached is None:
+            research = quick(getattr(self.info, "research", None))
+            search = getattr(self.web, "search_pages", None) if self.web is not None else None
+            sources = await gather_sources(query, research, search,
+                                           budget_s=float(self.settings.get("lessons.look_up_seconds", 4.0)))
+            self._lesson_sources_cache.put(query, sources)
+        else:
+            sources = cached
+        self.telemetry.log("lesson_sources", kinds=[s.kind for s in sources], n=len(sources), cached=cached is not None,
+                           ms=round((time.perf_counter() - started) * 1000))
+        if sources and not token.cancelled:
+            self._flag_injection(sources_block(sources), ["research"])
+            self._show("action", tool="look_up", status="done",
+                       text="Read " + "; ".join(s.cite() for s in sources[:3]))
+        return sources
+
+    @staticmethod
+    def _sources_shown(lesson: Lesson, sources: list[Source]) -> list[dict]:
+        """The sources under the lesson: the ones the planner says it used (all of them if it didn't say)."""
+        if lesson.grounding != "sources" or not sources:
+            return []
+        picked = [sources[n - 1] for n in dict.fromkeys(lesson.used) if n <= len(sources)]
+        return for_window(picked or sources)
+
+    @staticmethod
+    def _sources_for_answer(sources: list[Source]) -> str:
+        return "\n\n".join(f"{s.cite()} ({s.url}):\n{s.text}" for s in sources)
 
     # ---- planning -----------------------------------------------------------------------------
-    async def _lesson(self, question: str, context: str, text: str, turn, token, how: str) -> str:
+    async def _lesson(self, question: str, context: str, text: str, turn, token, how: str,
+                      found: list[Source] | None = None, query: str = "") -> str:
         from .app import ToolSaid
         lang = self.lang.current
         if self.view is None:
@@ -263,12 +344,31 @@ class LessonMode:
         self.state.mode = Mode.THINKING
         started = time.perf_counter()
         intro = asyncio.create_task(self.sink.say(self._lesson_words("planning"), lang, token))
+        sources: list[Source] = []
         try:
-            lesson = await self._plan_lesson(question, context, lang, token)
+            sources = await self._lesson_sources(question, context, query, lang, token, found)
+            if token.cancelled:
+                await intro
+                self._cancelled(turn, "lesson_plan")
+                return ""
+            lesson = await self._plan_lesson(question, context, lang, token, sources)
+        except PlanUnsure as exc:
+            await intro
+            self.telemetry.log("lesson_unsure", how=how, sources=len(sources), reason=exc.reason[:200])
+            if sources and not token.cancelled:        # say what was found, in words, rather than draw a guess
+                self.state.mode = Mode.IDLE
+                return await self._answer_from(text, [("research", self._sources_for_answer(sources))], turn,
+                                               token, "teach")
+            self._bypass_personalization("No reliable source for the lesson; the current message is a built-in line.")
+            return await self._tool_reply(text, ToolSaid("lesson_unsure", self._lesson_words("unsure")), turn, token)
         except (PlanError, LLMUnavailable) as exc:
             self._bypass_personalization("Lesson planning failed; the current message is a built-in fallback.")
             await intro
             self.telemetry.log("lesson_error", how=how, error=f"{type(exc).__name__}: {exc}"[:300])
+            if isinstance(exc, LLMUnavailable) and exc.why in ("limit", "busy"):
+                # the online models are resting (lessons don't use the local one): say when to ask again
+                return await self._tool_reply(text, ToolSaid("lesson_models_busy", unavailable(exc, lang.code)),
+                                              turn, token)
             return await self._tool_reply(text, ToolSaid("lesson_failed", self._lesson_words("failed")), turn, token)
         finally:
             if self.state.mode == Mode.THINKING:
@@ -277,6 +377,7 @@ class LessonMode:
         if token.cancelled:
             self._cancelled(turn, "lesson_plan")
             return ""
+        lesson.sources, lesson.checked = self._sources_shown(lesson, sources), len(sources)
         self.lesson, self.lesson_id = lesson, self.lesson_id + 1
         self._lesson_question = question
         self.lesson_index, self._lesson_spoken, self._sketch_fixes = 0, -1, set()
@@ -291,29 +392,38 @@ class LessonMode:
         kinds = [s.visual["kind"] + (f":{s.visual['name']}" if s.visual.get("name") else "")
                  for s in lesson.steps if s.visual]
         turn.finish(kind="lesson", how=how, steps=len(lesson.steps), visuals=kinds, notes=lesson.notes[:6],
+                    grounding=lesson.grounding, sources=[s["kind"] for s in lesson.sources],
                     provider=self.llm.last_provider, ms=round((time.perf_counter() - started) * 1000),
                     language=lang.code)
         self._start_lesson_task(0)
         return f"{lesson.title}: a lesson in {len(lesson.steps)} steps, in the window."
 
-    async def _plan_lesson(self, question: str, context: str, lang, token) -> Lesson:
+    async def _plan_lesson(self, question: str, context: str, lang, token,
+                           sources: list[Source] | None = None) -> Lesson:
+        from .app import FETCHED_DATA_POLICY
         tested = learning_lesson(question, context, lang.name)
         if tested is not None:
             return tested
-        messages = [{"role": "system", "content": plan_prompt(question, context, lang.name)
-                     + self._personalization_note(question, stage="lesson")},
-                    {"role": "user", "content": "Plan the lesson. JSON only."}]
+        block = sources_block(sources or [])
+        system = plan_prompt(question, context, lang.name, sources=bool(block)) + self._personalization_note(
+            question, stage="lesson")
+        messages = [{"role": "system", "content": system + (f"\n\n{FETCHED_DATA_POLICY}" if block else "")}]
+        if block:                       # the sources as data, apart from the instructions (sketches don't get them)
+            messages.append(self._fetched_data_message(block, "lesson_sources", len(block) + 1))
+        messages.append({"role": "user", "content": "Plan the lesson. JSON only."})
         # Another model than the one that just answered, when there is one (its minute's allowance is
         # spent); not for Sinhala, where the best Sinhala writer stays first.
         avoid = self.llm.last_provider if lang.code != "si" else None
-        text = await self._collect(messages, "teach", lang.code, token, avoid)
+        text = await self._collect(messages, "teach", lang.code, token, avoid, False)   # online models only
         try:
             lesson = parse_plan(text)
+        except PlanUnsure:
+            raise                          # an honest "I don't know", not a broken plan: no second try
         except PlanError as exc:
             self.telemetry.log("lesson_retry", error=str(exc)[:200])
             messages += [{"role": "assistant", "content": text[:3000]},
                          {"role": "user", "content": f"That isn't a usable plan ({exc}). Reply with the JSON only."}]
-            lesson = parse_plan(await self._collect(messages, "teach", lang.code, token, None))
+            lesson = parse_plan(await self._collect(messages, "teach", lang.code, token, None, False))
         requested = {i for i, step in enumerate(lesson.steps) if step.visual is not None}
         sketches = [s for s in lesson.steps if s.visual and s.visual["kind"] == "sketch"]
         loop = asyncio.get_running_loop()
@@ -337,9 +447,13 @@ class LessonMode:
                 lesson.notes.append(f"step {i + 1}: unavailable picture replaced by a visual summary")
         return lesson
 
-    async def _collect(self, messages: list[dict], route: str, lang: str, token, avoid: str | None) -> str:
+    async def _collect(self, messages: list[dict], route: str, lang: str, token, avoid: str | None,
+                       local: bool = True) -> str:
+        """The model's whole reply. local=False: a lesson's plan or sketch, too long for the small model on this
+        computer (agent/llm.py), so only online models are asked."""
         parts = []
-        async for piece in self.llm.stream_text(messages, token=token, route=route, lang=lang, avoid=avoid):
+        async for piece in self.llm.stream_text(messages, token=token, route=route, lang=lang, avoid=avoid,
+                                                local=local):
             if isinstance(piece, str):
                 parts.append(piece)
         return "".join(parts)
@@ -365,7 +479,7 @@ class LessonMode:
                                                      "Reply with the fixed HTML only."}]
         for attempt in range(2):
             try:
-                raw = await self._collect(messages, "code", "en", token, None)
+                raw = await self._collect(messages, "code", "en", token, None, False)       # online models only
             except Exception as exc:  # a drawing failure must not turn into an empty successful lesson
                 self.telemetry.log("lesson_sketch_error", error=f"{type(exc).__name__}: {exc}"[:200])
                 break

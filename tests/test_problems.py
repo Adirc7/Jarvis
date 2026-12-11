@@ -344,6 +344,21 @@ def test_a_lesson_can_use_the_tested_views_and_an_impossible_one_is_dropped():
     assert lesson.steps[1].visual is None and "faster than light" in lesson.notes[0]
     prompt = plan_prompt("explain tunnelling", "", "English")
     assert '{"view":' in prompt and '"qcircuit"' in prompt and "a last resort" in prompt
+    assert '"highlight":' in prompt                                   # a step can light up what it talks about
+
+
+def test_a_lesson_step_lights_up_the_part_it_talks_about():
+    """7 Dec: "watch the photon sphere" drew the whole view unlit; the highlight next to the view was dropped."""
+    from jarvis.knowledge.lessons import parse_plan, resolve
+    hole = {"black_hole": {"M": 1}}
+    lesson = resolve(parse_plan(json.dumps({"title": "Hawking radiation", "steps": [
+        {"say": "The photon sphere.", "show": {"view": hole, "highlight": {"show": ["photon"]}}},
+        {"say": "The pairs.", "show": {"view": {**hole, "highlight": {"show": ["hawking"]}}}},   # inside: models write that too
+        {"say": "All of it.", "show": {"view": hole}}]})))
+    assert [s.visual["highlight"] for s in lesson.steps] == [{"show": ["photon"]}, {"show": ["hawking"]}, {}]
+    first = lesson.steps[0].visual
+    assert first["data"]["kind"] == "black_hole" and "spec" not in first
+    assert first["data"]["lifetime_s"] == pytest.approx(8.41e-17, rel=0.01)   # seconds: the window said "0 years"
 
 
 def test_units_are_checked_through_the_steps_and_a_wrong_set_up_is_caught():

@@ -47,6 +47,7 @@ def page(forecasts: list[Forecast], alerts: list[Alert], title: str, now: dateti
     tiles_js, tiles_css = map_tiles.JS, map_tiles.CSS
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+{map_tiles.HEAD}
 <title>{heading}</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -120,7 +121,7 @@ slider.addEventListener('input', () => show(Number(slider.value)));
 show(0);
 if (DATA.places.length > 1) map.fitBounds(DATA.places.map(p => [p.lat, p.lon]), {{ padding: [40, 40] }});
 for (const a of DATA.alerts) {{
-  const c = DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff';
+  const c = ink(DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff');
   L.circleMarker([a.lat, a.lon], {{ radius: 11, color: c, fillColor: c, fillOpacity: 0.25, weight: 3, dashArray: '4 3' }})
     .bindPopup(`<b>${{esc(a.level)}} alert: ${{esc(a.kind)}}</b><br>${{esc(a.name)}}<br>${{esc(a.country)}}<br>${{esc(a.severity)}}` +
                (a.url ? `<br><a href="${{esc(a.url)}}" target="_blank" rel="noopener">GDACS report</a>` : '')).addTo(map);
@@ -129,7 +130,7 @@ const alertBox = document.getElementById('alerts');
 alertBox.innerHTML = DATA.alerts.map((a, i) => `<div class="row alert" data-i="${{i}}"><span>` +
   (a.url ? `<a href="${{esc(a.url)}}" target="_blank" rel="noopener">${{esc(a.kind)}}: ${{esc(a.name)}}</a>` : `${{esc(a.kind)}}: ${{esc(a.name)}}`) +
   `<div class="meta">${{esc(a.country || 'at sea')}}${{a.since ? ' · since ' + esc(a.since) : ''}}</div></span>` +
-  `<span style="color:${{DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff'}}">${{esc(a.level)}}</span></div>`).join('') ||
+  `<span style="color:${{ink(DATA.levels[String(a.level).toLowerCase()] || '#eaf5ff')}}">${{esc(a.level)}}</span></div>`).join('') ||
   '<div class="meta">No current alerts in this area.</div>';
 alertBox.addEventListener('click', e => {{                 // a row (not its link) shows the alert on the map
   const row = e.target.closest('.row'); if (!row || e.target.closest('a')) return;

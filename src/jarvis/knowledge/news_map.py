@@ -56,6 +56,7 @@ def page(stories: list[Story], title: str, now: datetime | None = None) -> str:
     tiles_js, tiles_css = map_tiles.JS, map_tiles.CSS
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+{map_tiles.HEAD}
 <title>{heading}</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -87,11 +88,11 @@ fitWorld(map);
 followJarvis(map);
 panelToggle(map);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}})[c]);
-const storyHtml = s => `<div class="story"><span class="dot" style="background:${{DATA.colours[s.theme] || '#eaf5ff'}}"></span>
+const storyHtml = s => `<div class="story"><span class="dot" style="background:${{ink(DATA.colours[s.theme] || '#eaf5ff')}}"></span>
   <a href="${{esc(s.url)}}" target="_blank" rel="noopener">${{esc(s.title)}}</a>
   <div class="meta">${{esc(s.source)}} · ${{esc(s.age)}} · ${{esc(s.theme)}}</div></div>`;
 for (const m of DATA.markers) {{
-  L.circleMarker([m.lat, m.lon], {{ radius: 6 + Math.min(14, m.count * 3), color: m.colour, fillColor: m.colour,
+  L.circleMarker([m.lat, m.lon], {{ radius: 6 + Math.min(14, m.count * 3), color: ink(m.colour), fillColor: ink(m.colour),
     fillOpacity: 0.45, weight: 2 }}).addTo(map)
    .bindPopup(`<b>${{esc(m.country)}}</b> (${{m.count}})` + m.stories.map(storyHtml).join(''), {{ maxWidth: 320 }});
 }}

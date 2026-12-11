@@ -17,6 +17,7 @@ Jarvis speaks that language.
 
 from __future__ import annotations
 
+import gc
 import threading
 from pathlib import Path
 from typing import Protocol
@@ -76,15 +77,19 @@ def kokoro_session(model_path: Path, device: str = "auto", memory_saver: bool = 
 class KokoroTTS:
     """One Kokoro voice for one language. Every language that uses Kokoro
     (English as Jarvis, Sinhala as Friday) shares one loaded model, and one
-    lock: eSpeak, which makes the pronunciation, isn't thread-safe."""
+    lock: eSpeak, which makes the pronunciation, isn't thread-safe.
+
+    The model is held only in `_shared`, never by a voice, so that when the
+    GPU fails its copy can really be let go before the CPU copy is loaded
+    (6 Dec: loading the CPU copy beside it ran out of memory, "bad
+    allocation", and the voice was gone for the rest of the session)."""
 
     _shared: dict[tuple[str, str, str], object] = {}
+    _gpu_error: dict[tuple[str, str, str], str] = {}     # why a model left the GPU
     _lock = threading.Lock()
 
     def __init__(self, model_path: Path, voices_path: Path, voice: str, lang: str = "en-gb", speed: float = 1.0,
                  device: str = "auto", memory_saver: bool = True):
-        from kokoro_onnx import Kokoro
-
         if not model_path.is_file() or not voices_path.is_file():
             raise FileNotFoundError(
                 f"Kokoro files missing ({model_path.name}, {voices_path.name}). "
@@ -92,46 +97,69 @@ class KokoroTTS:
             )
         self._paths = (model_path, voices_path)
         self._key = (str(model_path), str(voices_path), device)
-        self.fell_back: str | None = None      # why the voice moved to the CPU, if it did
+        self._device, self._memory_saver = device, memory_saver
         with KokoroTTS._lock:
-            if self._key not in KokoroTTS._shared:
-                KokoroTTS._shared[self._key] = Kokoro.from_session(
-                    kokoro_session(model_path, device, memory_saver), str(voices_path))
-            self._kokoro = KokoroTTS._shared[self._key]
-        if voice not in self._kokoro.get_voices():
+            voices = self._load().get_voices()
+        if voice not in voices:
             raise ValueError(f"Kokoro has no voice '{voice}'")
         self.voice, self.lang, self.speed = voice, lang or "en-us", speed
         self.sample_rate = 24000
 
     @property
+    def _kokoro(self):
+        return KokoroTTS._shared.get(self._key)
+
+    @property
+    def fell_back(self) -> str | None:
+        """Why the voice moved from the GPU to the CPU, if it did."""
+        return KokoroTTS._gpu_error.get(self._key)
+
+    @property
     def device(self) -> str:
         """Where it really runs ("cuda" or "cpu"); after a CUDA failure, "cpu"."""
-        return "cuda" if "CUDAExecutionProvider" in self._kokoro.sess.get_providers() else "cpu"
+        kokoro = self._kokoro
+        return "cuda" if kokoro is not None and "CUDAExecutionProvider" in kokoro.sess.get_providers() else "cpu"
 
     def synthesize(self, text: str, speed_factor: float = 1.0) -> np.ndarray:
         with KokoroTTS._lock:
-            self._kokoro = KokoroTTS._shared.get(self._key, self._kokoro)   # another voice may have moved it
+            gpu_error = None
             try:
                 audio, sr = self._create(text, speed_factor)
             except Exception as exc:
                 if self.device != "cuda":
                     raise
-                self._move_to_cpu(exc)                      # the GPU failed: keep talking on the CPU
+                gpu_error = f"{type(exc).__name__}: {exc}"[:300]
+            if gpu_error is not None:
+                # Out here, not in the except: the error's traceback holds the
+                # GPU model, and it has to be gone before the CPU copy loads.
+                self._move_to_cpu(gpu_error)
                 audio, sr = self._create(text, speed_factor)
         self.sample_rate = sr
         return np.asarray(audio, dtype=np.float32)
 
     def _create(self, text: str, speed_factor: float):
-        return self._kokoro.create(text, voice=self.voice, speed=self.speed * speed_factor, lang=self.lang)
+        return self._load().create(text, voice=self.voice, speed=self.speed * speed_factor, lang=self.lang)
 
-    def _move_to_cpu(self, exc: Exception) -> None:
-        """Rebuild the shared model on the CPU (called with the lock held)."""
+    def _load(self):
+        """The shared model, loaded if it isn't (lock held). Once the GPU has
+        failed it loads on the CPU, so a CPU load that ran out of memory is
+        simply tried again with the next sentence."""
         from kokoro_onnx import Kokoro
 
-        model_path, voices_path = self._paths
-        self._kokoro = Kokoro.from_session(kokoro_session(model_path, "cpu"), str(voices_path))
-        KokoroTTS._shared[self._key] = self._kokoro
-        self.fell_back = f"{type(exc).__name__}: {exc}"[:300]
+        kokoro = KokoroTTS._shared.get(self._key)
+        if kokoro is None:
+            device = "cpu" if self._key in KokoroTTS._gpu_error else self._device
+            model_path, voices_path = self._paths
+            kokoro = Kokoro.from_session(kokoro_session(model_path, device, self._memory_saver), str(voices_path))
+            KokoroTTS._shared[self._key] = kokoro
+        return kokoro
+
+    def _move_to_cpu(self, reason: str) -> None:
+        """The GPU failed: let its copy go, then load one on the CPU (lock held)."""
+        KokoroTTS._gpu_error[self._key] = reason
+        KokoroTTS._shared.pop(self._key, None)
+        gc.collect()                                 # free the GPU session now, not whenever
+        self._load()
 
 
 class PiperTTS:

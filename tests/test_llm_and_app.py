@@ -447,3 +447,17 @@ async def test_each_model_is_told_which_model_it_is():
     assert ask[0]["content"] == "You are Jarvis."                       # the caller's messages aren't changed
     assert service_of(Provider("g", "gemini-flash-latest", None,
                                base_url="https://generativelanguage.googleapis.com/v1beta/openai/")) == "Google's Gemini API"
+
+
+async def test_a_lesson_can_leave_the_local_model_out():
+    """7 Dec, live: a lesson's plan went to Ollama's qwen3:4b after the online models, took 96 s and planned an
+    unrelated lesson. With local=False only the online models are asked (unless there is no other model)."""
+    online, ollama = FakeClient(error=DailyLimit(5)), FakeClient(["a plan"])
+    llm = FallbackLLM([Provider("groq", "a", online), Provider("ollama", "e", ollama, base_url="http://localhost:11434/v1")])
+    ask = [{"role": "user", "content": "plan it"}]
+    with pytest.raises(LLMUnavailable) as no:
+        await collect(llm.stream_text(ask, local=False))
+    assert ollama.calls == 0 and no.value.why == "limit" and not no.value.local_down
+    assert await collect(llm.stream_text(ask)) == "a plan"                    # anything else still falls back to it
+    alone = FallbackLLM([Provider("ollama", "e", FakeClient(["offline plan"]), base_url="http://localhost:11434/v1")])
+    assert await collect(alone.stream_text(ask, local=False)) == "offline plan"  # the only model: still asked

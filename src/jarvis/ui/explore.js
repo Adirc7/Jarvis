@@ -28,6 +28,9 @@ window.JarvisExplore = (function () {
     if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const ease = x => x * x * (3 - 2 * x);
+  // A colour of the window's light or dark theme (index.html's CSS variables), read when drawn. The parts keep
+  // their own colours (COLOURS) in both themes, like the paint on a real car.
+  const theme = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
   function styles() {
     if (document.getElementById("exploreCss")) return;
@@ -38,33 +41,33 @@ window.JarvisExplore = (function () {
 .xstage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
 .xstage canvas.xover { pointer-events:none; }
 .xlabels { position:absolute; inset:0; pointer-events:none; }
-.xlabel { position:absolute; font:12px Segoe UI,system-ui,sans-serif; color:#eaf5ff; white-space:nowrap;
-  padding:2px 7px; border-radius:4px; background:#03070dcc; border:1px solid #1c4766; transform:translateY(-50%); }
-.xlabel.on { border-color:#ffffff; color:#ffffff; background:#0c2236ee; }
+.xlabel { position:absolute; font:12px Segoe UI,system-ui,sans-serif; color:var(--text); white-space:nowrap;
+  padding:2px 7px; border-radius:4px; background:var(--scrim); border:1px solid var(--btn-line); transform:translateY(-50%); }
+.xlabel.on { border-color:var(--strong); color:var(--strong); background:var(--hover); }
 .xw.full .xside { display:none; }
-.xside { width:270px; flex:none; overflow:auto; padding:12px 14px; border-left:1px solid var(--line,#12314a);
-  font:13px Segoe UI,system-ui,sans-serif; color:var(--text,#eaf5ff); background:#050d16; }
-.xside h3 { margin:0 0 2px; font-size:18px; font-weight:500; color:#fff; }
-.xside .sz { color:var(--muted,#8fa7ba); font-size:12px; margin-bottom:10px; }
-.xside .row { display:flex; justify-content:space-between; margin:4px 0; font-size:12px; color:var(--muted,#8fa7ba); }
-.xside .row b { color:var(--cyan,#4de1ff); font-weight:500; }
-.xside .bar { height:5px; background:#12314a; border-radius:3px; overflow:hidden; margin:2px 0 8px; }
-.xside .bar i { display:block; height:100%; background:var(--cyan,#4de1ff); }
-.xside .ges { margin-top:10px; border-top:1px solid #12314a; padding-top:8px; }
-.xside .ges div { margin:5px 0; font-size:12px; } .xside .ges b { color:#fff; font-weight:500; }
-.xside .ges span { color:var(--muted,#8fa7ba); }
-.xcard { margin-top:12px; border:1px solid #1c4766; border-radius:8px; padding:9px 10px; background:#0a1a2a; }
+.xside { width:270px; flex:none; overflow:auto; padding:12px 14px; border-left:1px solid var(--line);
+  font:13px Segoe UI,system-ui,sans-serif; color:var(--text); background:var(--card); }
+.xside h3 { margin:0 0 2px; font-size:18px; font-weight:500; color:var(--strong); }
+.xside .sz { color:var(--muted); font-size:12px; margin-bottom:10px; }
+.xside .row { display:flex; justify-content:space-between; margin:4px 0; font-size:12px; color:var(--muted); }
+.xside .row b { color:var(--cyan); font-weight:500; }
+.xside .bar { height:5px; background:var(--btn); border-radius:3px; overflow:hidden; margin:2px 0 8px; }
+.xside .bar i { display:block; height:100%; background:var(--cyan); }
+.xside .ges { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; }
+.xside .ges div { margin:5px 0; font-size:12px; } .xside .ges b { color:var(--strong); font-weight:500; }
+.xside .ges span { color:var(--muted); }
+.xcard { margin-top:12px; border:1px solid var(--btn-line); border-radius:8px; padding:9px 10px; background:var(--hover); }
 .xcard .g { font-size:11px; letter-spacing:1px; text-transform:uppercase; }
-.xcard p { margin:6px 0 0; line-height:1.45; color:#cfe3f3; }
+.xcard p { margin:6px 0 0; line-height:1.45; color:var(--soft); }
 .xbar { position:absolute; left:12px; right:12px; bottom:10px; display:flex; gap:8px; align-items:center;
-  font:12px Segoe UI,system-ui,sans-serif; color:var(--muted,#8fa7ba); }
-.xbar button { font-size:12px; color:var(--text,#eaf5ff); background:#12314a; border:1px solid #1c4766;
+  font:12px Segoe UI,system-ui,sans-serif; color:var(--muted); }
+.xbar button { font-size:12px; color:var(--text); background:var(--btn); border:1px solid var(--btn-line);
   border-radius:6px; padding:4px 10px; cursor:pointer; }
-.xbar button.on { border-color:var(--cyan,#4de1ff); color:#fff; }
-.xbar input { flex:1; max-width:220px; accent-color:#4de1ff; }
-.xbar select { font-size:12px; color:var(--text,#eaf5ff); background:#12314a; border:1px solid #1c4766;
+.xbar button.on { border-color:var(--cyan); color:var(--strong); }
+.xbar input { flex:1; max-width:220px; accent-color:var(--cyan); }
+.xbar select { font-size:12px; color:var(--text); background:var(--btn); border:1px solid var(--btn-line);
   border-radius:6px; padding:4px 6px; }
-.xnote { position:absolute; top:10px; left:12px; font:12px Segoe UI,system-ui,sans-serif; color:var(--muted,#8fa7ba); }`;
+.xnote { position:absolute; top:10px; left:12px; font:12px Segoe UI,system-ui,sans-serif; color:var(--muted); }`;
     document.head.append(css);
   }
 
@@ -357,16 +360,16 @@ window.JarvisExplore = (function () {
       for (const hand of hands) {                               // your hand, mirrored like a mirror
         const pts = hand.points || [];
         if (pts.length < 21) continue;
-        ctx.strokeStyle = "#4de1ffaa"; ctx.lineWidth = 2;
+        ctx.strokeStyle = theme("--cyan", "#4de1ff") + "aa"; ctx.lineWidth = 2;
         ctx.beginPath();
         for (const [a, b] of BONES) { ctx.moveTo(pts[a][0] * w, pts[a][1] * h); ctx.lineTo(pts[b][0] * w, pts[b][1] * h); }
         ctx.stroke();
-        ctx.fillStyle = "#eaf5ffcc";
+        ctx.fillStyle = theme("--text", "#eaf5ff") + "cc";
         for (const p of pts) { ctx.beginPath(); ctx.arc(p[0] * w, p[1] * h, 2.6, 0, 7); ctx.fill(); }
       }
       if (pointer) {
         const lead = hands[0];
-        ctx.strokeStyle = lead && lead.pinch ? "#ffb43b" : "#ffffff"; ctx.lineWidth = 2;
+        ctx.strokeStyle = lead && lead.pinch ? theme("--amber", "#ffb43b") : theme("--strong", "#ffffff"); ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(pointer[0] * w, pointer[1] * h, lead && lead.pinch ? 7 : 12, 0, 7); ctx.stroke();
       }
     }
