@@ -13,6 +13,10 @@ state_dir = "state"
 # to Windows (C:\Users\<you>\.cache\huggingface, or HF_HOME if you set one). Set it to a folder on D:
 # in settings.local.toml to keep C: free; every way of starting Jarvis then uses the same one.
 model_cache = ""
+# e5 (intents, stand-in) and the emotion model run in plain numpy, without torch, once
+# scripts/light_models.py has made models/e5-small and models/emotion-baseline (about 1.8 GB less
+# memory). The most CPU threads they use; 0: half the logical cores (torch took every core).
+model_threads = 0
 
 [greeting]
 # Jarvis greets like a person: a full greeting the first time each day, a
@@ -396,10 +400,12 @@ timeout_min = 90
 # a speech emotion model hears the same push-to-talk audio as Whisper, at the
 # same time. Its guess reaches the LLM only as a hedged hint, only above
 # min_confidence, and never "calm". Off until you turn it on: the first start
-# downloads the model (about 380 MB) and it uses about 400 MB of the GPU.
+# downloads the model (about 380 MB). Once scripts/light_models.py has made
+# models/emotion-baseline, it runs on the CPU without torch (about 1 GB less
+# memory) and device is ignored.
 enabled = false
 model = "superb/wav2vec2-base-superb-er"   # the ready-made baseline (Apache-2.0, IEMOCAP)
-device = "cuda"                           # "cpu" if the GPU is short of memory
+device = "cuda"                           # through torch only; the torch here is the CPU build anyway
 min_confidence = 0.6
 wait_s = 0.5                              # after Whisper; a later guess is dropped, never waited for
 # Yours (level 2), when trained: a classifier on the model's features, from your /mood labels.

@@ -232,6 +232,13 @@ sentence into 384 numbers such that sentences with the same meaning get
 close vectors. You keep the encoder frozen and train only a classifier on
 the vectors: the encoder brings the meaning, your data brings the intents.
 
+Your training uses sentence-transformers (and so torch). Since 15 Dec, Jarvis
+itself runs the same e5 in plain numpy once `uv run python
+scripts/light_models.py e5` has made `models/e5-small`, which saves about 1 GB
+of memory. Before it keeps the folder, the script checks that the vectors
+match sentence-transformers' (cosine 0.99999 or better) and that your saved
+classifier gives the same intent for every test sentence.
+
 Write `scripts/train_intent_level2.py`:
 
 ```python

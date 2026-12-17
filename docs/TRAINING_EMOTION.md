@@ -60,6 +60,14 @@ The laptop's PyTorch is the CPU build for now (installed for the Tamil
 voice), so there it says "ready on cpu": fine for collecting labels and
 for your classifier, which is tiny.
 
+Since 15 Dec, Jarvis can run the baseline without torch: `uv run python
+scripts/light_models.py emotion` makes `models/emotion-baseline` once, and
+from then on Jarvis says "ready on the CPU, without torch". That saves about
+1 GB of memory. The script checks the numpy version against torch on your
+own recordings first, and keeps the folder only if the labels, scores and
+all 13 layers' features match. So your /mood labels and their saved features
+stay valid either way. Your training and evaluation scripts don't change.
+
 ## Step 1: try the baseline
 
 Talk normally, then a few times in a clearly fed-up voice. After each,

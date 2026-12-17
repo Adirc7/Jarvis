@@ -138,6 +138,8 @@ class EmotionEars:
 
     def _run(self, audio: np.ndarray, rate: int) -> tuple[list[str], np.ndarray, np.ndarray]:
         """The labels, their probabilities, and every hidden layer averaged over time (layers x 768)."""
+        if getattr(self._model, "runs_without_torch", False):          # numpy_models.Wav2Vec2Emotion
+            return self._model.run(audio, rate)
         import torch
         inputs = self._extractor(audio, sampling_rate=rate, return_tensors="pt")
         inputs = {k: v.to(self.where) for k, v in inputs.items()}
@@ -150,6 +152,20 @@ class EmotionEars:
 
 
 def _load_pretrained(model_id: str, device: str) -> tuple[Any, Any, str]:
+    """The baseline without torch when scripts/light_models.py has made models/emotion-baseline (15 Dec:
+    about 1 GB less memory, the same features); otherwise through transformers and torch, as before."""
+    from ..numpy_models import LOCAL_COPIES, Wav2Vec2Emotion, local_copy
+
+    folder = local_copy(model_id)
+    if folder is not None:
+        try:
+            model = Wav2Vec2Emotion(folder)
+            return None, model, model.where
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"[emotion] couldn't use {folder.name} ({type(exc).__name__}: {exc}); using torch.")
+    elif model_id in LOCAL_COPIES:
+        print(f"[emotion] {LOCAL_COPIES[model_id]} isn't made yet, so the emotion model runs through torch "
+              f"(about 1 GB more memory). Make it once with: uv run python scripts/light_models.py emotion")
     import torch
     from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
     where = "cuda" if device == "cuda" and torch.cuda.is_available() else "cpu"

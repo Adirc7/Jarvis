@@ -527,6 +527,9 @@ class App(LessonMode, ExploreMode, ProblemMode):
         self._explore = None                   # the 3D explorer, while it's open (explore_mode.py)
         self._explore_hands = None
         self._stt_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stt")
+        # e5 and the emotion model without torch (numpy_models.py): at most this many CPU threads.
+        from .numpy_models import set_threads
+        set_threads(settings.get("general.model_threads", 0) or 0)
         # How you sound (perception/emotion.py), beside Whisper on the same audio; off until enabled.
         from .perception.emotion import EmotionEars
         try:
