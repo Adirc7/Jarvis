@@ -133,6 +133,97 @@ def test_after_a_switch_a_model_that_wont_fit_is_handed_back(settings):
     assert Transcriber(settings, lm, loader=lambda n: FakeWhisper()).prepare(lm.current) is None
 
 
+@pytest.fixture
+def friday_folder(tmp_path, monkeypatch):
+    """Friday's own model folder, there (in a temporary project) so Transcriber uses it."""
+    from jarvis.language import LanguageManager as LM
+
+    monkeypatch.setattr(stt, "PROJECT_ROOT", tmp_path)
+
+    def make(settings):
+        folder = LM(settings.languages, "si").current.stt_model
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+        return str(tmp_path / folder)
+    return make
+
+
+def test_back_in_english_friday_s_model_is_let_go(settings, friday_folder, capsys):
+    """11 Dec: Friday's model (2 GB, counted even on the graphics card) stayed loaded after a switch back to
+    English, and then Whisper small couldn't load: every question was 'short of memory'."""
+    friday = friday_folder(settings)
+    lm = LanguageManager(settings.languages, "en")
+    loads = []
+    t = Transcriber(settings, lm, loader=lambda n: loads.append(n) or FakeWhisper(texts={"en": "hi"}))
+    t.warm_up()                                            # Whisper small
+    lm.set("si", "test")
+    assert t.prepare(lm.current) is None and friday in t._models
+    lm.set("en", "test")
+    assert t.prepare(lm.current) is None
+    assert friday not in t._models and settings.get("stt.model") in t._models
+    assert "Let go of" in capsys.readouterr().out
+    lm.set("si", "test")                                   # and back to Friday: loaded again
+    t.prepare(lm.current)
+    assert loads.count(friday) == 2
+
+
+def test_a_model_that_wont_fit_gets_the_room_of_the_ones_not_in_use(settings, friday_folder):
+    friday = friday_folder(settings)
+    lm = LanguageManager(settings.languages, "si")
+    small = settings.get("stt.model")
+    loaded = {}
+
+    def loader(name):
+        if name == small and friday in loaded and not loaded[friday]["released"]:
+            raise RuntimeError(MKL)                        # only fits once Friday's model is gone
+        loaded[name] = {"released": False}
+        return FakeWhisper(texts={"en": "hello"})
+
+    t = Transcriber(settings, lm, loader=loader)
+    t.model(lm.current)                                    # Friday's model loaded while in Sinhala
+    lm.set("en", "test")                                   # (switched without prepare, e.g. mid-request)
+    original = t.release_unused
+
+    def release(keep):
+        gone = original(keep)
+        for name in gone:
+            loaded[name]["released"] = True
+        return gone
+
+    t.release_unused = release
+    assert t.transcribe(AUDIO).text == "hello"
+    assert friday not in t._models
+
+
+def test_with_no_room_for_language_detection_friday_still_hears_sinhala(settings, friday_folder, capsys):
+    friday = friday_folder(settings)
+    lm = LanguageManager(settings.languages, "si")
+    small = settings.get("stt.model")
+    loads = []
+
+    def loader(name):
+        loads.append(name)
+        if name == small:
+            raise RuntimeError(MKL)
+        return FakeWhisper(texts={"si": "ආයුබෝවන්"})
+
+    t = Transcriber(settings, lm, loader=loader)
+    result = t.transcribe(AUDIO)
+    assert result.text == "ආයුබෝවන්" and result.language == "si" and result.detected is None
+    assert "listening in Sinhala only" in capsys.readouterr().out
+    t.transcribe(AUDIO)                                    # within the minute: no second try
+    assert loads.count(small) == 1 and loads.count(friday) == 1
+    t._no_detection_until = 0.0                            # a minute later: tried again
+    t.transcribe(AUDIO)
+    assert loads.count(small) == 2
+
+
+def test_in_english_whisper_small_is_still_required(settings):
+    t = Transcriber(settings, LanguageManager(settings.languages, "en"),
+                    loader=lambda n: (_ for _ in ()).throw(RuntimeError(MKL)))
+    with pytest.raises(SpeechMemoryError):
+        t.transcribe(AUDIO)
+
+
 def make_app(settings, lines):
     from jarvis.app import App
     from jarvis.telemetry import Telemetry

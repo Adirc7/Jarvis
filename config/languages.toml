@@ -64,10 +64,14 @@ whisper_code = "si"
 # Base Whisper can't write Sinhala: on 4 Nov "small" wrote only "වවවවවව..." for
 # every Sinhala question. This is Whisper large-v3 fine-tuned on Sinhala
 # (kasunw/whisper-large-v3-sinhala, Apache-2.0, as CTranslate2 by itsskofficial):
-# about 35% of letters wrong where large-v3 gets nearly all wrong. 3 GB, about
-# 1.5 GB of graphics memory, loaded when Jarvis switches to Sinhala. Download:
-# docs/LANGUAGES.md. If the folder isn't there, Jarvis uses [stt] model.
-stt_model = "models/whisper-si-large-v3"
+# about 35% of letters wrong where large-v3 gets nearly all wrong. On Adhi's
+# recordings (11 Dec): CER 0.14-0.20, against 0.35 for the small fine-tune.
+# This is the int8 copy (1.5 GB) that scripts/shrink_whisper.py makes from the
+# 3 GB download: same answers, and loading it needs 1.2 GB less memory at its
+# peak (3.7 -> 2.5 GB) and half the time. Download and shrink: docs/LANGUAGES.md.
+# To go back, use "models/whisper-si-large-v3". If the folder isn't there,
+# Jarvis uses [stt] model.
+stt_model = "models/whisper-si-large-v3-int8"
 # In Sinhala the assistant is Friday (ෆ්‍රයිඩේ), with Kokoro's British woman's
 # voice Emma; in English it's Jarvis (Adhi's choice, 21 Oct, after listening).
 # Kokoro reads the Sinhala pronunciation that eSpeak makes; it was never

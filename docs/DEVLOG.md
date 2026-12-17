@@ -2747,3 +2747,108 @@ Tests: `tests/test_speech_memory.py`.
 Not changed: how much memory Jarvis needs. With Edge, the ChatGPT and
 Claude apps, Teams and SQL Server open, there isn't room for the Sinhala
 model. Closing some of them before switching to Friday is still the fix.
+
+## 2026-12-11: Friday's speech model, lighter to load
+
+Adhi's recordings settled which Sinhala model to keep: the large one, with
+14-20% of letters wrong against 35% for the small fine-tune. So the 8 Dec
+memory failure needed a lighter large model, not a smaller one.
+
+The download (`models/whisper-si-large-v3`) stores float16 weights, 2.9 GB.
+Jarvis runs it as `int8_float16`, so every load read all of it into ordinary
+memory and converted it to int8 there before moving it to the graphics card.
+That conversion is where `mkl_malloc` failed.
+
+What changed:
+
+- **`scripts/shrink_whisper.py`** saves the int8 version once, to
+  `models/whisper-si-large-v3-int8` (1.48 GB). It reads one weight at a
+  time and never writes to the original. Nothing is downloaded and torch
+  isn't needed.
+  - CTranslate2's own spec (`WhisperSpec`) decides which weights become int8:
+    the linear, convolution and embedding layers, 355 of 1,046. A name it
+    doesn't know stops the script.
+  - The formula is the int8 branch of CTranslate2's `LayerSpec._quantize`. The
+    tests check it gives byte-identical results.
+  - The file is written as `model.bin.partial` and renamed only when
+    complete.
+  - Making the copy took 11 s and 1.05 GB of memory. Running it twice gives
+    the same bytes.
+- **`config/languages.toml`:** `[si] stt_model` points to the copy.
+  Switching back is one line.
+- **`scripts/eval_stt.py`** lets go of one model before loading the next, so
+  comparing two large models doesn't hold both.
+- **`docs/LANGUAGES.md`** gives the shrink step after the download.
+
+Measured with `shrink_whisper.py --check-only --compare`. Each model was
+loaded the way Jarvis does, in its own process, and heard the same 18 Piper
+"dilu" sentences:
+
+| | download (float16) | copy (int8) |
+|---|---|---|
+| memory at the load's peak | 3.72 GB | 2.51 GB |
+| memory while loaded | 2.49 GB | 2.49 GB |
+| load time | 5.9 s | 3.2 s |
+| CER, dilu sentences | 9.1% | 8.9% |
+
+17 of 18 sentences came out word for word the same. The one difference was a
+single word in a sentence both got partly wrong.
+
+**What this doesn't change.** "While loaded" is the same for both. About
+0.4 GB of it is CUDA itself, and the rest follows the model: it's freed when
+the model is released. On Windows, the graphics card's memory counts against
+the same commit limit. So the copy removes the 1.2 GB spike of every load,
+but not the cost of keeping Friday's ears loaded.
+
+Tests: `tests/test_shrink_whisper.py`. `tests/test_voice_pipeline.py` now
+reads the folder name from the config.
+
+Adhi scored the copy on the recordings the same evening. On the first set,
+the original got CER 0.20 and WER 0.42, and the copy CER 0.20 and WER 0.40.
+On the study set, the original got CER 0.14 and WER 0.44, and the copy
+CER 0.14 and WER 0.42. Speeds were about the same (median 892 against 934 ms,
+and 1,223 against 1,252 ms).
+
+## 2026-12-11: speech models Jarvis isn't using are let go
+
+The same evening, Jarvis said "short of memory" to every question: even
+Whisper small (240 MB) wouldn't load. With Jarvis closed, 15.7 of the 23.6 GB
+commit limit was in use, so Jarvis had about 8 GB. Each part of it, loaded
+the way Jarvis loads it, in one process, in this order:
+
+| part | memory |
+|---|---|
+| Whisper small on the GPU (with CUDA itself) | 1.34 GB |
+| Friday's Whisper (int8 copy) | 2.08 GB |
+| Kokoro on the GPU | 1.56 GB |
+| e5 sentence encoder (torch, CPU) | 1.44 GB |
+| emotion model (torch, GPU) | 0.39 GB |
+| Piper | 0.12 GB |
+
+That's 7.3 GB before the window and the rest. `CUDA_MODULE_LOADING=LAZY`
+changed nothing. Kokoro on the CPU takes 0.40 GB instead of 1.74, but a
+long sentence takes 1.4 s instead of 0.32 s. Letting a GPU Kokoro go only
+gave 0.5 GB back, so it can't make room on the fly.
+
+The part Jarvis could fix: a speech model, once loaded, stayed loaded. After
+one switch to Friday, her 2 GB stayed for the whole session in English too.
+Now (`voice/stt.py`):
+
+- **A switch lets go of the last language's model.** `prepare()` keeps only
+  the new language's model and language detection's. Measured with the real
+  models: 1.79 GB in English, 3.92 GB with Friday's model, and 1.86 GB back
+  in English. Switching to Friday again loads it again, in the background,
+  about 3 s.
+- **A model that won't fit gets the room of the ones not in use.** It's
+  loaded once more after they're let go.
+- **Friday hears Sinhala even without language detection.** If Whisper
+  small can't load while Friday's model can, she transcribes in Sinhala
+  without detection and tries detection again a minute later. In English,
+  small is the model that writes the words, so it's still required.
+
+Tests: four more in `tests/test_speech_memory.py`.
+
+What fixes it at the root is Windows. The laptop's RAM was mostly free (6 GB
+free, 75 MB of the page file in use), but the commit limit (RAM plus the
+8 GB page file) was nearly reached. A 16 GB page file raises the limit to
+31.6 GB, and C: needs room for it. That's Adhi's to change.

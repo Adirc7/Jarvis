@@ -63,6 +63,9 @@ def _mean_logprob(segments: list[Any]) -> float | None:
     return sum(lp * n for lp, n in pairs) / total if total else None
 
 
+DETECTION_RETRY_S = 60.0     # after language detection's model didn't fit, try it again this much later
+
+
 class SpeechMemoryError(RuntimeError):
     """The computer itself is short of memory for a speech model.
 
@@ -139,6 +142,7 @@ class Transcriber:
         self.on_cpu = False
         self._models: dict[str, Any] = {}
         self._missing: set[str] = set()          # languages whose own model folder isn't there
+        self._no_detection_until = 0.0           # after language detection's model didn't fit (_detector)
 
     def _model_name(self, lang: Language | None) -> str:
         default = self._settings.get("stt.model", "small")
@@ -164,14 +168,46 @@ class Transcriber:
         if name not in self._models:
             with self._tel.span("stt_load", model=name):
                 try:
-                    self._models[name] = self._loader(name)
+                    self._models[name] = self._load(name)
                 except SpeechMemoryError:
-                    raise
-                except Exception as exc:
-                    if short_of_memory(exc) == "host":
-                        raise SpeechMemoryError(name, exc) from exc
-                    raise
+                    if not self.release_unused(self._needed(name)):
+                        raise
+                    print(f"[stt] Let go of other speech models to make room for {Path(name).name}; trying again.")
+                    self._models[name] = self._load(name)       # once more; a second failure is reported
         return self._models[name]
+
+    def _load(self, name: str):
+        try:
+            return self._loader(name)
+        except SpeechMemoryError:
+            raise
+        except Exception as exc:
+            if short_of_memory(exc) == "host":
+                raise SpeechMemoryError(name, exc) from exc
+            raise
+
+    def _needed(self, also: str | None = None) -> set[str]:
+        """The models the current language uses: its own, and language detection's."""
+        names = {self._model_name(self._lm.current)}
+        if self._detects_language():
+            names.add(self._model_name(None))
+        if also:
+            names.add(also)
+        return names
+
+    def release_unused(self, keep: set[str]) -> list[str]:
+        """Let go of the speech models not in `keep`. Friday's model holds about 2 GB of the computer's
+        memory even while it sits on the graphics card (Windows counts that too), so after a switch back
+        to English it shouldn't stay loaded (11 Dec: then even Whisper small couldn't load)."""
+        gone = [name for name in self._models if name not in keep]
+        for name in gone:
+            del self._models[name]
+        if gone:
+            gc.collect()
+            self._tel.log("stt_released", models=[Path(name).name for name in gone])
+            print(f"[stt] Let go of {', '.join(Path(name).name for name in gone)}: not needed in "
+                  f"{self._lm.current.name}.")
+        return gone
 
     def _no_memory(self, exc: BaseException, model: str = "", when: str = "request") -> SpeechMemoryError:
         """The error to report for `exc`, once whatever the failed load left behind is let go."""
@@ -188,6 +224,7 @@ class Transcriber:
         talks to a Friday who can't hear (app.py, _speech_model_ready); the rest the real request reports.
         """
         silence = np.zeros(16000, np.float32)
+        self.release_unused(self._needed(self._model_name(lang)))    # the last language's model, if it had one
         try:
             segments, _ = self.model(lang).transcribe(silence, language=lang.whisper_code, beam_size=1,
                                                       vad_filter=False, max_new_tokens=4, without_timestamps=True)
@@ -260,6 +297,26 @@ class Transcriber:
                 self._raise_no_memory(exc)
             raise
 
+    def _detector(self):
+        """The model that guesses the language, or None to listen in the current language only.
+
+        Detection is only there to catch another language (English said to Friday). If its model can't
+        load for lack of memory while the current language has its own model, Friday still hears
+        Sinhala without it; it's tried again after a minute."""
+        if not self._detects_language() or time.monotonic() < self._no_detection_until:
+            return None
+        try:
+            return self.model(None)
+        except SpeechMemoryError as exc:
+            name = self._model_name(None)
+            if name == self._model_name(self._lm.current):
+                raise                                    # it's also the one that writes the words
+            self._no_memory(exc, name, "detect")
+            self._no_detection_until = time.monotonic() + DETECTION_RETRY_S
+            print(f"[stt] No room for language detection ({Path(name).name}); listening in "
+                  f"{self._lm.current.name} only for a minute.")
+            return None
+
     def _raise_no_memory(self, exc: Exception) -> None:
         err = self._no_memory(exc)
         if err is exc:
@@ -269,8 +326,9 @@ class Transcriber:
     def _transcribe(self, audio: np.ndarray) -> TranscriptResult:
         start = time.perf_counter()
         detected, prob, heard_as = None, None, None
-        if self._detects_language():
-            detected, prob, all_probs = self.model(None).detect_language(audio)
+        detector = self._detector()
+        if detector is not None:
+            detected, prob, all_probs = detector.detect_language(audio)
             heard_as = (detected, round(float(prob), 3)) if prob is not None else (detected, None)
             if self._settings.get("stt.only_my_languages", True):
                 ours = {lang.whisper_code for lang in self._lm.languages.values()}

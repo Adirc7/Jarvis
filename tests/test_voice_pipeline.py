@@ -168,15 +168,16 @@ def test_a_language_s_own_model_is_used_when_it_is_there(settings, tmp_path, mon
     loads = []
     w = FakeWhisper(detected=("si", 0.9), texts={"si": "ආයුබෝවන්"})
     lm = LanguageManager(settings.languages, "si")
-    assert lm.current.stt_model == "models/whisper-si-large-v3"
+    folder = lm.current.stt_model
+    assert folder.startswith("models/whisper-si-large-v3")     # the int8 copy, or the download it's made from
     monkeypatch.setattr(stt, "PROJECT_ROOT", tmp_path)
     t = Transcriber(settings, lm, loader=lambda n: loads.append(n) or w)
     t.transcribe(AUDIO)                                        # not downloaded here: Whisper small, no failed fetch
     assert loads == [settings.get("stt.model")]
-    (tmp_path / "models" / "whisper-si-large-v3").mkdir(parents=True)
+    (tmp_path / folder).mkdir(parents=True)
     t = Transcriber(settings, lm, loader=lambda n: loads.append(n) or w)
     t.prepare(lm.current)                                      # after a switch to Sinhala: loaded before it's needed
-    assert loads[-1] == str(tmp_path / "models" / "whisper-si-large-v3")
+    assert loads[-1] == str(tmp_path / folder)
 
 
 def test_models_are_cached_per_name(settings):

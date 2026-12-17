@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import sys
 import time
 from datetime import datetime
@@ -68,6 +69,8 @@ def main() -> int:
         writer.writerow(["model", "file", "reference", "hypothesis", "wer", "cer", "ms"])
         for name in args.model:
             model_path = ROOT / name
+            model = None              # let the last model go before loading the next: two large ones don't fit
+            gc.collect()
             model = load_whisper(str(model_path) if model_path.exists() else name,
                                  settings.get("stt.device", "cuda"), settings.get("stt.compute_type", "int8_float16"))
             total, times = Score(0, 0, 0, 0), []

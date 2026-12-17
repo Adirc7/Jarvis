@@ -66,18 +66,31 @@ numbers as a hint, not a result. Measure it yourself (below).
 
 Base Whisper can't write Sinhala: on 4 Nov "small" wrote only "වවවවවව..." for
 every Sinhala question (Jarvis rightly said he couldn't make it out). In
-Sinhala, Jarvis now listens with `models/whisper-si-large-v3`: Whisper
+Sinhala, Jarvis now listens with `models/whisper-si-large-v3-int8`: Whisper
 large-v3 fine-tuned on Sinhala (`kasunw/whisper-large-v3-sinhala`,
-Apache-2.0), converted for faster-whisper by `itsskofficial`. Its author
-measured about 35% of letters wrong on Spoken Dakshina, where large-v3 gets
-almost all wrong, so it still misses words: the model usually understands
-anyway. It's about 3 GB on disk and 1.5 GB of graphics memory, loaded when
-Jarvis switches to Sinhala. Download it once, from the Jarvis folder:
+Apache-2.0), converted for faster-whisper by `itsskofficial`, then saved with
+int8 weights on this laptop. Its author measured about 35% of letters wrong on
+Spoken Dakshina, where large-v3 gets almost all wrong; on Adhi's own
+recordings (11 Dec) it got 14-20% of letters wrong, against 35% for the small
+fine-tune. It's loaded when Jarvis switches to Sinhala. Download it once
+(3 GB), from the Jarvis folder:
 
 ```
 set HF_HOME=D:\hf-cache
 uv run python -c "from huggingface_hub import snapshot_download; snapshot_download('itsskofficial/livewhisper-si-large-v3', local_dir='models/whisper-si-large-v3')"
 ```
+
+Then make the lighter copy (a few seconds, no download):
+
+```
+uv run python scripts/shrink_whisper.py models/whisper-si-large-v3
+```
+
+The download stores float16 weights, and Jarvis runs them as int8, so every
+load used to read 3 GB and convert it in ordinary memory first; on 8 Dec that
+ran out of memory. The copy is 1.5 GB already in int8: loading it peaks at
+2.5 GB instead of 3.7 GB and takes half the time, with the same answers. To
+use the download as it is, set `stt_model = "models/whisper-si-large-v3"`.
 
 Without the folder, Jarvis says so at start and uses `[stt] model`.
 
