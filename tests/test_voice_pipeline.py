@@ -398,6 +398,15 @@ def test_friday_in_sinhala_jarvis_in_english(settings):
     assert "two names" not in p.system_prompt(language_instruction="", spoken=True, mode="balanced")
 
 
+async def test_friday_are_you_there_switches_to_her(settings):
+    """18 Dec: typed "friday are u there" stayed with Jarvis, so the orb kept his colour; now it's her."""
+    app, spoken, backend, out = make_voice_app(settings, ["unused"], FakeWhisper(texts={}))
+    reply = await app.handle_text("friday are u there", source="window")
+    assert app.state.language == "si" and app.lang.current.code == "si"     # the window's orb follows this
+    assert reply == settings.languages["si"].confirm
+    assert spoken == [("si", settings.languages["si"].confirm)]
+
+
 def test_asking_for_friday_switches_to_sinhala(settings):
     lm = LanguageManager(settings.languages, "en")
     assert lm.detect_switch("talk to Friday") == "si"

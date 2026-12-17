@@ -31,8 +31,8 @@ when measurements say it should.
 
 | Phase | What | Status | Done when |
 |---|---|---|---|
-| 0 | Foundations: event bus, telemetry, kill switch, free LLMs, languages | Built, not yet run on the laptop | Smoke test passes on the laptop |
-| 1 | Spoken conversation and startup greeting; next: replying in the language you speak | Built, not yet run on the laptop | Recorded dialogue tests, WER/CER per language, working mute and barge-in, p50/p95 latency |
+| 0 | Foundations: event bus, telemetry, kill switch, free LLMs, languages | Built and run on the laptop (28 Oct: smoke test passes) | Smoke test passes on the laptop |
+| 1 | Spoken conversation and startup greeting; next: replying in the language you speak | Built and run on the laptop (28 Oct; latency in docs/RESULTS.md); Sinhala WER/CER measured 11 Dec | Recorded dialogue tests, WER/CER per language, working mute and barge-in, p50/p95 latency |
 | **1.5** | **Emotion-aware, human-like replies** (the research contribution) | Character sheet, empathy modes and fillers built; feedback bandit next; emotion detection planned | See "Phase 1.5" |
 | 1.6 | Jarvis window, and calling Jarvis from your phone (free internet call, no phone number) | Window (local live page with the orb) built 30 Oct; phone later | The window shows replies, equations, plots and confirmations; a hold-to-talk call works on home Wi-Fi and away through Tailscale, private only, with first-audio p50/p95 logged per channel |
 | **2** | **Tools and safety**: the platform every skill runs on | Gate, registry, action log, undo, confirm box, 6 PC tools and the safety sets built 28 Oct; skills loader, code runner and MCP later | 20-30 fixed tasks with **verified and claimed completion side by side**; **zero unsafe actions** on the safety test set; intent accuracy per language |

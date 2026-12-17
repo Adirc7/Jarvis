@@ -36,6 +36,19 @@ _TALK_WORDS = {"talk", "speak", "switch", "call", "want", "need", "bring", "chan
 _DAY_WORDS = {"on", "about", "this", "next", "last", "every", "until", "till", "by", "before", "after",
               "coming", "day", "morning", "evening", "night", "week", "lecture", "lectures", "exam", "exams",
               "class", "meeting", "deadline", "due", "remind", "reminder", "timetable", "schedule"}
+# Talking TO the assistant, with the name first (18 Dec, Adhi: "when I address Friday, the colour must
+# change"): "friday are u there", "Friday, help me", "hey friday you there". The orb's colour follows
+# the language, so a real switch is what changes it. A word that clearly addresses someone switches at
+# once; a question word only with "you" right after it, so "Friday what time is the lecture" and
+# "Friday do I have class" stay about the day.
+_ADDRESS_WORDS = {"you", "u", "ya", "please", "pls", "plz", "listen", "help", "tell", "show", "open", "oya", "umba",
+                  "innawada", "innawa", "ow", "ඔයා", "ඉන්නවද", "ඉන්නවාද"}
+_ADDRESS_IF_YOU = {"are", "r", "can", "could", "will", "would", "do", "did", "what", "whats", "how", "where",
+                   "who", "why", "when", "is"}
+_YOU = {"you", "u", "ya", "oya", "ඔයා"}
+_MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov",
+           "dec", "the"}
 # Non-Latin letters of each script, by Whisper code: text mostly in one of
 # these is that language whatever mode Jarvis is in.
 _NATIVE_SCRIPT = {"si": (0x0D80, 0x0DFF), "ta": (0x0B80, 0x0BFF)}
@@ -68,6 +81,28 @@ def stray_letters(text: str, code: str) -> int:
     """Letters from another Indic script in a reply meant to be Sinhala or Tamil (0 for English)."""
     spans = _OTHER_INDIC.get(code, ())
     return sum(any(a <= ord(c) <= b for a, b in spans) for c in text)
+
+
+def _addressed(words: list[str], names: set[str], text: str) -> bool:
+    """The name first (after "hey", "ok", ...), then words spoken to it, or a comma: "Friday, explain this".
+    A date after the comma ("Friday, 18 December", "Friday, the 13th") is the day, not her."""
+    i = 0
+    while i < len(words) and words[i] in _NAME_FILLERS:
+        i += 1
+    if i >= len(words) or words[i] not in names:
+        return False
+    after = words[i + 1:]
+    if not after:
+        return False
+    if after[0] in _ADDRESS_WORDS:
+        return True
+    if after[0] in _ADDRESS_IF_YOU and any(w in _YOU for w in after[1:4]):
+        return True
+    if after[0].isdigit() or after[0] in _MONTHS:
+        return False
+    plain = "".join(ch for ch in unicodedata.normalize("NFC", text).lower() if ch not in _ZERO_WIDTH)
+    at = plain.find(words[i])
+    return at != -1 and plain[at + len(words[i]):].lstrip()[:1] in (",", ":")
 
 
 def normalize(text: str) -> str:
@@ -130,7 +165,7 @@ class LanguageManager:
             if any(_contains_tokens(words, name) for name in lang.names)
         ]
         if not matches:
-            return self._called_by_name(words)
+            return self._called_by_name(words, text)
         if len(words) > MAX_COMMAND_WORDS:
             return None
         if not any(w in self._command_words for w in words):
@@ -139,13 +174,15 @@ class LanguageManager:
         # to Tamil") is ambiguous, so treat it as a normal request.
         return matches[0] if len(matches) == 1 else None
 
-    def _called_by_name(self, words: list[str]) -> str | None:
-        """"Friday" / "hey Friday" / "I need to talk Friday" -> Friday's language."""
+    def _called_by_name(self, words: list[str], text: str = "") -> str | None:
+        """"Friday" / "hey Friday" / "I need to talk Friday" / "friday are u there" -> Friday's language."""
         named = {code for code, names in self._voice_names.items() if any(w in names for w in words)}
         if len(named) != 1:
             return None
         code = named.pop()
         if all(w in self._voice_names[code] or w in _NAME_FILLERS for w in words):
+            return code
+        if _addressed(words, self._voice_names[code], text):
             return code
         if len(words) > MAX_COMMAND_WORDS or any(w in _DAY_WORDS for w in words):
             return None

@@ -86,10 +86,34 @@ def test_calling_the_assistant_by_name_switches(lm, text, expected):
     assert lm.detect_switch(text) == expected
 
 
+# Talking to her by name switches too, so the orb turns Friday's colour (18 Dec, Adhi: "when I address
+# Friday, the colour must change"). Before, "friday are u there" stayed with Jarvis, and the model played
+# Friday in words, adding "(changing colours isn't essential)".
+@pytest.mark.parametrize("text", [
+    "friday are u there", "Friday, are you there?", "hey friday you there", "Friday can you help me",
+    "friday oya innawada", "Friday, explain entropy for me", "ok Friday tell me a joke",
+    "friday what are you doing", "Friday how are you", "Friday please help me with this integral",
+])
+def test_talking_to_friday_by_name_switches(lm, text):
+    assert lm.detect_switch(text) == "si"
+
+
+@pytest.mark.parametrize("text", [
+    "Jarvis, are you there", "jarvis are u there", "Jarvis open Chrome",
+    # These two used to stay put; in Sinhala, calling Jarvis now brings him back. In English the app
+    # ignores a switch to the language it's already in (app.py, "already Jarvis, just answer").
+    "Jarvis, what time is it", "Jarvis, open Chrome",
+])
+def test_talking_to_jarvis_by_name_switches_back(settings, text):
+    assert LanguageManager(settings.languages, "si").detect_switch(text) == "en"
+
+
 @pytest.mark.parametrize("text", [
     "What do I have on Friday?", "Can you change my meeting to Friday?", "remind me on Friday",
-    "Friday's lecture is cancelled", "I want the notes by Friday", "Jarvis, what time is it",
-    "Jarvis, open Chrome", "let's talk about Friday",
+    "Friday's lecture is cancelled", "I want the notes by Friday", "let's talk about Friday",
+    "Friday is a holiday", "Friday morning lecture", "is Friday a holiday", "see you Friday",
+    "Friday what time is the lecture", "Friday do I have class", "Friday are we meeting",
+    "Friday, 18 December", "Friday, the 13th", "Friday can I submit it late",
 ])
 def test_the_day_friday_does_not_switch(lm, text):
     assert lm.detect_switch(text) is None

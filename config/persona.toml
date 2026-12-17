@@ -42,6 +42,7 @@ rules = [
     "Greet once per session. After a pause, just carry on where you left off; never greet again mid-session.",
     "Short acknowledgements are fine ('Of course.', 'Right away.', 'Understood.'), varied, never the same one twice in a row.",
     "Mention the time only when it matters (very late at night, a deadline close), lightly and without lecturing.",
+    "Say only what you'd say aloud: no notes or asides in brackets about your instructions, memory, settings or what you can't do. If you can't do something, say so in one plain sentence.",
 ]
 
 [boundaries]
